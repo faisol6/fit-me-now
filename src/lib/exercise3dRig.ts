@@ -570,8 +570,8 @@ export function applyExercisePose(
         attachDumbbellToHand(rig, eq.dbR, 'R', 0.02, 0, 0, 0);
       } else {
         // CORRECT (Image 3 bottom): Elbows tucked ~45° toward torso, forearms vertical at bottom,
-        // dumbbells converging cleanly together over mid-chest at top!
-        const hx = lerp(0.33, 0.145, p);
+        // dumbbells converging cleanly together over mid-chest at top without clanking!
+        const hx = lerp(0.33, 0.195, p);
         const hy = lerp(0.73, 1.04, p);
         const hz = lerp(-0.17, -0.23, p);
         solveArms(
@@ -1447,21 +1447,56 @@ export function getCameraPresetSpherical(
 ): { theta: number; phi: number; radius: number; targetY: number } {
   const isLow = key === 'plank' || key === 'russian-twist';
   const isBench = key === 'bench-press' || key === 'squeeze-press';
+  const isOneArmRow = key === 'one-arm-row';
   const isHigh =
     key === 'pullup-negative' ||
     key === 'chinup-negative' ||
     key === 'hanging-knee' ||
     key === 'dead-hang';
-
-  const targetY = isLow ? 0.34 : isBench ? 0.64 : isHigh ? 1.26 : 0.90;
+  const isFullStanding =
+    key === 'goblet-squat' ||
+    key === 'rdl' ||
+    key === 'bulgarian-split' ||
+    key === 'bench-stepup' ||
+    key === 'calf-raise' ||
+    key === 'running' ||
+    key === 'walking' ||
+    key === 'stretching';
   const isOverhead = key === 'shoulder-press' || key === 'tricep-ext' || key === 'thruster';
-  const baseRadius = isHigh ? 2.80 : isOverhead ? 2.68 : isBench ? 2.12 : 2.45;
+
+  const targetY = isLow
+    ? 0.34
+    : isBench
+      ? 0.64
+      : isOneArmRow
+        ? 0.66
+        : isHigh
+          ? 1.26
+          : isFullStanding
+            ? 0.78
+            : 0.90;
+  const baseRadius = isHigh
+    ? 2.80
+    : isFullStanding
+      ? 2.75
+      : isOverhead
+        ? 2.68
+        : isBench
+          ? 2.12
+          : isOneArmRow
+            ? 2.28
+            : 2.45;
 
   switch (angle) {
     case 'front':
       return { theta: 0, phi: 1.32, radius: baseRadius, targetY };
     case 'side':
-      return { theta: Math.PI / 2, phi: 1.34, radius: baseRadius, targetY };
+      return {
+        theta: isOneArmRow ? -Math.PI / 2 : Math.PI / 2,
+        phi: 1.32,
+        radius: baseRadius,
+        targetY,
+      };
     case 'back':
       return { theta: Math.PI, phi: 1.32, radius: baseRadius, targetY };
     case 'top':
@@ -1475,8 +1510,8 @@ export function getCameraPresetSpherical(
     case 'three-quarter':
     default:
       return {
-        theta: isBench ? 2.38 : 0.62,
-        phi: isBench ? 1.12 : 1.24,
+        theta: isBench ? 2.38 : isOneArmRow ? -0.88 : 0.62,
+        phi: isBench ? 1.12 : isOneArmRow ? 1.18 : 1.24,
         radius: baseRadius,
         targetY,
       };
