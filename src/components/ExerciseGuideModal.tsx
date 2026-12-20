@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  Box,
   ExternalLink,
   Flame,
-  Layers,
   Play,
   PlayCircle,
   Sparkles,
@@ -11,7 +12,7 @@ import {
 } from 'lucide-react';
 import { estimateExerciseCalories } from '../lib/nutrition';
 import { Exercise } from '../types';
-import { ExerciseDemoVisual } from './ExerciseDemoVisual';
+import { DemoVisualMode, ExerciseDemoVisual } from './ExerciseDemoVisual';
 
 interface ExerciseGuideModalProps {
   exercise: Exercise;
@@ -24,8 +25,16 @@ export const ExerciseGuideModal: React.FC<ExerciseGuideModalProps> = ({
   weightKg,
   onClose,
 }) => {
-  const [viewMode, setViewMode] = useState<'animated' | 'side-by-side'>('animated');
+  const [viewMode, setViewMode] = useState<Exclude<DemoVisualMode, 'compact'>>('video');
   const kcal = estimateExerciseCalories(exercise, weightKg);
+
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
 
   const ytThaiUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(exercise.videoQueryTh)}`;
   const ytEnUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(exercise.videoQueryEn)}`;
@@ -37,7 +46,7 @@ export const ExerciseGuideModal: React.FC<ExerciseGuideModalProps> = ({
         position: 'fixed',
         inset: 0,
         zIndex: 80,
-        background: 'rgba(4, 7, 13, 0.82)',
+        background: 'rgba(4, 7, 13, 0.84)',
         backdropFilter: 'blur(8px)',
         display: 'flex',
         alignItems: 'flex-end',
@@ -51,14 +60,14 @@ export const ExerciseGuideModal: React.FC<ExerciseGuideModalProps> = ({
         style={{
           width: '100%',
           maxWidth: 520,
-          maxHeight: '90dvh',
+          maxHeight: '92dvh',
           overflowY: 'auto',
           borderRadius: 22,
           borderColor: 'rgba(16, 185, 129, 0.35)',
           padding: 16,
           display: 'flex',
           flexDirection: 'column',
-          gap: 13,
+          gap: 12,
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -88,91 +97,33 @@ export const ExerciseGuideModal: React.FC<ExerciseGuideModalProps> = ({
           </button>
         </div>
 
-        {/* Toggle Animated vs Side-by-Side */}
-        <div className="grid-2" style={{ gap: 6 }}>
+        {/* 3-Tab Visual Mode Switcher: Real Instructor Video | Interactive 3D All Angles | Muscle Map */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
           <button
-            className={`btn btn-sm ${viewMode === 'animated' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setViewMode('animated')}
+            className={`btn btn-sm ${viewMode === 'video' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setViewMode('video')}
+            style={{ padding: '8px 6px', fontSize: '0.76rem' }}
           >
-            <Play size={14} /> ภาพเคลื่อนไหว
+            <Play size={13} /> คลิปคนสอน
           </button>
           <button
-            className={`btn btn-sm ${viewMode === 'side-by-side' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setViewMode('side-by-side')}
+            className={`btn btn-sm ${viewMode === '3d' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setViewMode('3d')}
+            style={{ padding: '8px 6px', fontSize: '0.76rem' }}
           >
-            <Layers size={14} /> เทียบ 2 จังหวะชัดๆ
+            <Box size={13} /> 3D ทุกมุม
+          </button>
+          <button
+            className={`btn btn-sm ${viewMode === 'muscles' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setViewMode('muscles')}
+            style={{ padding: '8px 6px', fontSize: '0.76rem' }}
+          >
+            <Activity size={13} /> กล้ามเนื้อ
           </button>
         </div>
 
-        {/* Visual Demonstration */}
+        {/* Main Visual Demonstration (Embedded Video / Interactive 360° 3D / Muscle Map) */}
         <ExerciseDemoVisual visualKey={exercise.visualKey} mode={viewMode} />
-
-        {/* Real Video Tutorials (YouTube) */}
-        <div
-          style={{
-            background: 'rgba(244, 63, 94, 0.08)',
-            border: '1px solid rgba(244, 63, 94, 0.25)',
-            borderRadius: 14,
-            padding: 12,
-          }}
-        >
-          <div
-            style={{
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              color: '#fecdd3',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              marginBottom: 8,
-            }}
-          >
-            <PlayCircle size={16} className="text-rose" />
-            ดูวิดีโอสอนท่าจริงแบบชัดเจน (YouTube)
-          </div>
-          <div className="grid-2" style={{ gap: 8 }}>
-            <a
-              href={ytThaiUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-sm"
-              style={{
-                background: '#e11d48',
-                color: '#fff',
-                textDecoration: 'none',
-              }}
-            >
-              <Play size={14} fill="currentColor" /> วิดีโอสอน (ภาษาไทย)
-              <ExternalLink size={12} />
-            </a>
-            <a
-              href={ytEnUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-secondary btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <Play size={14} /> Proper Form (EN)
-              <ExternalLink size={12} />
-            </a>
-          </div>
-          <a
-            href={ytShortsUrl}
-            target="_blank"
-            rel="noreferrer"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              marginTop: 8,
-              fontSize: '0.75rem',
-              color: '#fda4af',
-              textDecoration: 'underline',
-            }}
-          >
-            ดูคลิปสั้น 30 วิ (YouTube Shorts) <ExternalLink size={11} />
-          </a>
-        </div>
 
         {/* Step-by-step instructions */}
         <div
@@ -244,6 +195,66 @@ export const ExerciseGuideModal: React.FC<ExerciseGuideModalProps> = ({
             </div>
           </div>
         )}
+
+        {/* More YouTube Search Links */}
+        <div
+          style={{
+            background: 'rgba(244, 63, 94, 0.06)',
+            border: '1px solid rgba(244, 63, 94, 0.2)',
+            borderRadius: 14,
+            padding: 11,
+          }}
+        >
+          <div
+            style={{
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              color: '#fecdd3',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              marginBottom: 8,
+            }}
+          >
+            <PlayCircle size={15} className="text-rose" />
+            ค้นหาคลิปสอนเพิ่มเติมบน YouTube
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+            <a
+              href={ytThaiUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-sm"
+              style={{
+                background: '#e11d48',
+                color: '#fff',
+                textDecoration: 'none',
+                fontSize: '0.71rem',
+                padding: '7px 6px',
+              }}
+            >
+              🇹🇭 ไทย <ExternalLink size={11} />
+            </a>
+            <a
+              href={ytEnUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-secondary btn-sm"
+              style={{ textDecoration: 'none', fontSize: '0.71rem', padding: '7px 6px' }}
+            >
+              🇺🇸 EN <ExternalLink size={11} />
+            </a>
+            <a
+              href={ytShortsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-secondary btn-sm"
+              style={{ textDecoration: 'none', fontSize: '0.71rem', padding: '7px 6px' }}
+            >
+              ⚡ Shorts <ExternalLink size={11} />
+            </a>
+          </div>
+        </div>
 
         <div style={{ fontSize: '0.76rem', color: '#94a3b8' }}>
           น้ำหนัก/ความหนักแนะนำ: <strong style={{ color: '#f8fafc' }}>{exercise.recommendedWeight}</strong>
