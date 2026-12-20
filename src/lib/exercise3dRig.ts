@@ -1,27 +1,15 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VisualDemoKey } from '../types';
 import { CameraAngleId, MuscleId } from '../data/exerciseMedia';
+import { AnatomyMaterialController, createAnatomyMaterial } from './anatomyMaterial';
 
-export interface MannequinRig {
+export interface AnatomyRig {
   group: THREE.Group;
-  root: THREE.Group;
-  pelvis: THREE.Group;
-  spine: THREE.Group;
-  chest: THREE.Group;
-  neck: THREE.Group;
-  shoulderL: THREE.Group;
-  shoulderR: THREE.Group;
-  elbowL: THREE.Group;
-  elbowR: THREE.Group;
-  gripL: THREE.Group;
-  gripR: THREE.Group;
-  hipL: THREE.Group;
-  hipR: THREE.Group;
-  kneeL: THREE.Group;
-  kneeR: THREE.Group;
-  ankleL: THREE.Group;
-  ankleR: THREE.Group;
-  muscleMeshes: Record<MuscleId, THREE.MeshStandardMaterial[]>;
+  modelRoot: THREE.Object3D;
+  bones: Record<string, THREE.Bone>;
+  restTransforms: Record<string, { pos: THREE.Vector3; quat: THREE.Quaternion }>;
+  materialCtrl: AnatomyMaterialController;
   equipment: {
     flatBench: THREE.Group;
     uprightBench: THREE.Group;
@@ -34,75 +22,83 @@ export interface MannequinRig {
     dbR: THREE.Group;
     dbShared: THREE.Group;
   };
+  dispose: () => void;
 }
 
-function makeBodyMat(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
-    color: 0xd6dce6,
-    roughness: 0.48,
-    metalness: 0.06,
-  });
+// Cache the decoded GLB ArrayBuffer so switching exercises or reopening modals is instant
+let cachedGlbPromise: Promise<ArrayBuffer> | null = null;
+
+async function decodeGzipBase64ToArrayBuffer(b64: string): Promise<ArrayBuffer> {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).arrayBuffer();
 }
 
-function makeMuscleMat(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
-    color: 0xd6dce6,
-    roughness: 0.45,
-    metalness: 0.06,
-    emissive: new THREE.Color(0x000000),
-    emissiveIntensity: 0,
-  });
+function fetchAnatomyGlb(): Promise<ArrayBuffer> {
+  if (!cachedGlbPromise) {
+    cachedGlbPromise = Promise.all([
+      import('./anatomyChunks/chunk0'),
+      import('./anatomyChunks/chunk1'),
+      import('./anatomyChunks/chunk2'),
+      import('./anatomyChunks/chunk3'),
+    ]).then(([c0, c1, c2, c3]) =>
+      decodeGzipBase64ToArrayBuffer(c0.CHUNK_0 + c1.CHUNK_1 + c2.CHUNK_2 + c3.CHUNK_3)
+    );
+  }
+  return cachedGlbPromise;
 }
 
 function createHexDumbbell(scale = 1): THREE.Group {
   const g = new THREE.Group();
-  const rubberMat = new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.65, metalness: 0.15 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.85 });
+  const rubberMat = new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.62, metalness: 0.18 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xa0aec0, roughness: 0.24, metalness: 0.88 });
 
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.017 * scale, 0.017 * scale, 0.14 * scale, 12), chromeMat);
+  const handle = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.016 * scale, 0.016 * scale, 0.145 * scale, 14),
+    chromeMat
+  );
   handle.rotation.z = Math.PI / 2;
   handle.castShadow = true;
   g.add(handle);
 
-  const hexGeo = new THREE.CylinderGeometry(0.068 * scale, 0.068 * scale, 0.075 * scale, 6);
-  const headL = new THREE.Mesh(hexGeo, rubberMat);
-  headL.rotation.z = Math.PI / 2;
-  headL.position.x = -0.095 * scale;
-  headL.castShadow = true;
-  g.add(headL);
-
-  const headR = new THREE.Mesh(hexGeo, rubberMat);
-  headR.rotation.z = Math.PI / 2;
-  headR.position.x = 0.095 * scale;
-  headR.castShadow = true;
-  g.add(headR);
-
+  const hexGeo = new THREE.CylinderGeometry(0.066 * scale, 0.066 * scale, 0.072 * scale, 6);
+  for (const side of [-1, 1]) {
+    const head = new THREE.Mesh(hexGeo, rubberMat);
+    head.rotation.z = Math.PI / 2;
+    head.position.x = side * 0.094 * scale;
+    head.castShadow = true;
+    g.add(head);
+  }
   return g;
 }
 
 function createFlatBench(): THREE.Group {
   const g = new THREE.Group();
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x171c26, roughness: 0.55, metalness: 0.1 });
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x262e3d, roughness: 0.4, metalness: 0.65 });
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x161b24, roughness: 0.52, metalness: 0.12 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x252d3b, roughness: 0.38, metalness: 0.68 });
 
-  const pad = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.075, 1.24), padMat);
-  pad.position.set(0, 0.42, 0);
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.07, 1.24), padMat);
+  pad.position.set(0, 0.425, 0);
   pad.castShadow = true;
   pad.receiveShadow = true;
   g.add(pad);
 
-  const spineBar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 1.06), frameMat);
-  spineBar.position.set(0, 0.35, 0);
+  const spineBar = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.055, 1.04), frameMat);
+  spineBar.position.set(0, 0.355, 0);
   g.add(spineBar);
 
-  for (const zPos of [-0.46, 0.46]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.36, 0.06), frameMat);
+  for (const zPos of [-0.45, 0.45]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.36, 0.058), frameMat);
     leg.position.set(0, 0.18, zPos);
     leg.castShadow = true;
     g.add(leg);
 
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.07), frameMat);
-    foot.position.set(0, 0.02, zPos);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.036, 0.065), frameMat);
+    foot.position.set(0, 0.018, zPos);
     g.add(foot);
   }
   return g;
@@ -110,30 +106,30 @@ function createFlatBench(): THREE.Group {
 
 function createUprightBench(): THREE.Group {
   const g = new THREE.Group();
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x171c26, roughness: 0.55, metalness: 0.1 });
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x262e3d, roughness: 0.4, metalness: 0.65 });
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x161b24, roughness: 0.52, metalness: 0.12 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x252d3b, roughness: 0.38, metalness: 0.68 });
 
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.40), padMat);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.068, 0.38), padMat);
   seat.position.set(0, 0.43, 0.04);
   seat.castShadow = true;
   g.add(seat);
 
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 0.07), padMat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.72, 0.065), padMat);
   back.position.set(0, 0.79, -0.20);
-  back.rotation.x = -0.14;
+  back.rotation.x = -0.12;
   back.castShadow = true;
   g.add(back);
 
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 0.74), frameMat);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.055, 0.72), frameMat);
   base.position.set(0, 0.36, -0.02);
   g.add(base);
 
-  for (const zPos of [-0.34, 0.24]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.36, 0.06), frameMat);
+  for (const zPos of [-0.32, 0.22]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.36, 0.058), frameMat);
     leg.position.set(0, 0.18, zPos);
     g.add(leg);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.07), frameMat);
-    foot.position.set(0, 0.02, zPos);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.036, 0.065), frameMat);
+    foot.position.set(0, 0.018, zPos);
     g.add(foot);
   }
   return g;
@@ -141,20 +137,20 @@ function createUprightBench(): THREE.Group {
 
 function createPullupRack(): THREE.Group {
   const g = new THREE.Group();
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x222938, roughness: 0.42, metalness: 0.72 });
-  const barMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.3, metalness: 0.85 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x1f2634, roughness: 0.4, metalness: 0.72 });
+  const barMat = new THREE.MeshStandardMaterial({ color: 0x718096, roughness: 0.28, metalness: 0.88 });
 
   for (const xPos of [-0.62, 0.62]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.34, 0.06), steelMat);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.058, 2.34, 0.058), steelMat);
     post.position.set(xPos, 1.17, 0);
     post.castShadow = true;
     g.add(post);
 
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.86), steelMat);
-    foot.position.set(xPos, 0.025, 0);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.045, 0.84), steelMat);
+    foot.position.set(xPos, 0.022, 0);
     g.add(foot);
   }
-  const topBar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.32, 16), barMat);
+  const topBar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.32, 16), barMat);
   topBar.rotation.z = Math.PI / 2;
   topBar.position.set(0, 2.24, 0);
   topBar.castShadow = true;
@@ -165,71 +161,66 @@ function createPullupRack(): THREE.Group {
 
 function createSpinBike(): { group: THREE.Group; crank: THREE.Group } {
   const g = new THREE.Group();
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e2532, roughness: 0.45, metalness: 0.6 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e2532, roughness: 0.45, metalness: 0.62 });
   const wheelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.28, metalness: 0.82 });
   const padMat = new THREE.MeshStandardMaterial({ color: 0x11161f, roughness: 0.6, metalness: 0.1 });
 
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.06, 1.12), frameMat);
-  base.position.set(0, 0.04, 0);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.055, 1.10), frameMat);
+  base.position.set(0, 0.035, 0);
   g.add(base);
-  for (const zPos of [-0.52, 0.52]) {
-    const stabilizer = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.05, 0.07), frameMat);
-    stabilizer.position.set(0, 0.025, zPos);
-    g.add(stabilizer);
+  for (const zPos of [-0.50, 0.50]) {
+    const stab = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.045, 0.065), frameMat);
+    stab.position.set(0, 0.022, zPos);
+    g.add(stab);
   }
 
-  // Flywheel in front (+Z)
-  const flywheel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 24), wheelMat);
+  const flywheel = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.23, 0.048, 24), wheelMat);
   flywheel.rotation.z = Math.PI / 2;
-  flywheel.position.set(0, 0.36, 0.36);
+  flywheel.position.set(0, 0.35, 0.35);
   flywheel.castShadow = true;
   g.add(flywheel);
 
-  // Diagonal frame tube
-  const diag = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.08), frameMat);
+  const diag = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.50, 0.075), frameMat);
   diag.position.set(0, 0.34, 0.06);
   diag.rotation.x = 0.62;
   g.add(diag);
 
-  // Seat post & saddle (-Z)
-  const seatPost = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.72, 0.05), frameMat);
+  const seatPost = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.72, 0.048), frameMat);
   seatPost.position.set(0, 0.46, -0.26);
   seatPost.rotation.x = -0.18;
   g.add(seatPost);
 
-  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.26), padMat);
-  saddle.position.set(0, 0.84, -0.31);
+  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.055, 0.25), padMat);
+  saddle.position.set(0, 0.83, -0.31);
   g.add(saddle);
 
-  // Handlebar post & grips (+Z)
-  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.70, 0.05), frameMat);
-  stem.position.set(0, 0.56, 0.32);
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.68, 0.048), frameMat);
+  stem.position.set(0, 0.55, 0.32);
   stem.rotation.x = 0.18;
   g.add(stem);
 
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.44, 12), padMat);
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.44, 12), padMat);
   bar.rotation.z = Math.PI / 2;
   bar.position.set(0, 0.90, 0.30);
   g.add(bar);
 
-  // Rotating crank assembly
   const crank = new THREE.Group();
   crank.position.set(0, 0.34, -0.04);
-  const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.28, 12), wheelMat);
+  const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.28, 12), wheelMat);
   axle.rotation.z = Math.PI / 2;
   crank.add(axle);
 
-  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.18, 0.03), wheelMat);
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.17, 0.028), wheelMat);
   armL.position.set(0.14, 0.08, 0);
   crank.add(armL);
-  const pedalL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.025, 0.11), padMat);
+  const pedalL = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.024, 0.10), padMat);
   pedalL.position.set(0.18, 0.16, 0);
   crank.add(pedalL);
 
-  const armR = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.18, 0.03), wheelMat);
+  const armR = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.17, 0.028), wheelMat);
   armR.position.set(-0.14, -0.08, 0);
   crank.add(armR);
-  const pedalR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.025, 0.11), padMat);
+  const pedalR = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.024, 0.10), padMat);
   pedalR.position.set(-0.18, -0.16, 0);
   crank.add(pedalR);
 
@@ -237,356 +228,84 @@ function createSpinBike(): { group: THREE.Group; crank: THREE.Group } {
   return { group: g, crank };
 }
 
-export function buildMannequinRig(): MannequinRig {
+export async function loadAnatomyRig(): Promise<AnatomyRig> {
+  const ab = await fetchAnatomyGlb();
+  const loader = new GLTFLoader();
+  const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+    loader.parse(ab.slice(0), '', resolve, reject);
+  });
+
   const group = new THREE.Group();
-  const root = new THREE.Group();
-  group.add(root);
+  const modelRoot = gltf.scene;
+  const materialCtrl = createAnatomyMaterial();
 
-  const bodyMat = makeBodyMat();
-  const shortsMat = new THREE.MeshStandardMaterial({ color: 0x141820, roughness: 0.72, metalness: 0.04 });
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x1a1f2b, roughness: 0.6, metalness: 0.1 });
+  const bones: Record<string, THREE.Bone> = {};
+  const restTransforms: Record<string, { pos: THREE.Vector3; quat: THREE.Quaternion }> = {};
 
-  const muscleIds: MuscleId[] = [
-    'chest',
-    'front-delts',
-    'side-delts',
-    'rear-delts',
-    'biceps',
-    'triceps',
-    'forearms',
-    'abs',
-    'obliques',
-    'upper-back',
-    'lats',
-    'lower-back',
-    'glutes',
-    'quads',
-    'hamstrings',
-    'calves',
-  ];
-  const muscleMeshes = {} as Record<MuscleId, THREE.MeshStandardMaterial[]>;
-  for (const id of muscleIds) muscleMeshes[id] = [];
-
-  const regMuscle = (id: MuscleId): THREE.MeshStandardMaterial => {
-    const m = makeMuscleMat();
-    muscleMeshes[id].push(m);
-    return m;
-  };
-
-  // --- PELVIS (origin ~ y = 0.94 when standing) ---
-  const pelvis = new THREE.Group();
-  pelvis.position.set(0, 0.94, 0);
-  root.add(pelvis);
-
-  // Athletic shorts waistband & pelvic core
-  const pelvisCore = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.155, 0.19, 18), shortsMat);
-  pelvisCore.scale.set(1.12, 1, 0.78);
-  pelvisCore.castShadow = true;
-  pelvis.add(pelvisCore);
-
-  // Sculpted Glutes (Left & Right)
-  const gluteGeo = new THREE.SphereGeometry(0.095, 16, 14);
-  for (const side of [-1, 1]) {
-    const glute = new THREE.Mesh(gluteGeo, regMuscle('glutes'));
-    glute.scale.set(0.95, 1.08, 0.85);
-    glute.position.set(side * 0.075, -0.02, -0.068);
-    glute.castShadow = true;
-    pelvis.add(glute);
-  }
-
-  // --- SPINE (Abdomen / Core) ---
-  const spine = new THREE.Group();
-  spine.position.set(0, 0.10, 0);
-  pelvis.add(spine);
-
-  const waistCore = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.135, 0.22, 18), bodyMat);
-  waistCore.scale.set(1.06, 1, 0.74);
-  waistCore.position.set(0, 0.11, 0);
-  waistCore.castShadow = true;
-  spine.add(waistCore);
-
-  // Six-pack Rectus Abdominis plates
-  const absMat = regMuscle('abs');
-  for (let row = 0; row < 3; row++) {
-    for (const side of [-1, 1]) {
-      const abPad = new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 10), absMat);
-      abPad.scale.set(1.05, 0.92, 0.55);
-      abPad.position.set(side * 0.036, 0.045 + row * 0.068, 0.092);
-      spine.add(abPad);
+  modelRoot.traverse((obj) => {
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      const mesh = obj as THREE.SkinnedMesh;
+      mesh.material = materialCtrl.material;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      // Quantized INT16 positions use 0.0001 scale in inverseBindMatrices, so skip raw bounding-sphere culling
+      mesh.frustumCulled = false;
     }
-  }
+    if ((obj as THREE.Bone).isBone) {
+      const b = obj as THREE.Bone;
+      bones[b.name] = b;
+      restTransforms[b.name] = {
+        pos: b.position.clone(),
+        quat: b.quaternion.clone(),
+      };
+    }
+  });
 
-  // Obliques (left & right waist flanks)
-  const obMat = regMuscle('obliques');
-  for (const side of [-1, 1]) {
-    const ob = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.13, 8, 12), obMat);
-    ob.scale.set(0.75, 1, 1.05);
-    ob.position.set(side * 0.125, 0.10, 0.03);
-    ob.rotation.z = side * -0.08;
-    spine.add(ob);
-  }
+  group.add(modelRoot);
 
-  // Lower Back (Erector Spinae)
-  const lbMat = regMuscle('lower-back');
-  for (const side of [-1, 1]) {
-    const lb = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.13, 8, 12), lbMat);
-    lb.position.set(side * 0.048, 0.10, -0.088);
-    spine.add(lb);
-  }
-
-  // --- CHEST / UPPER TORSO ---
-  const chest = new THREE.Group();
-  chest.position.set(0, 0.22, 0);
-  spine.add(chest);
-
-  const ribcage = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.145, 0.27, 20), bodyMat);
-  ribcage.scale.set(1.12, 1, 0.72);
-  ribcage.position.set(0, 0.13, 0);
-  ribcage.castShadow = true;
-  chest.add(ribcage);
-
-  // Sculpted Pectoralis Major (left & right chest slabs)
-  const chestMat = regMuscle('chest');
-  for (const side of [-1, 1]) {
-    const pec = new THREE.Mesh(new THREE.SphereGeometry(0.095, 18, 14), chestMat);
-    pec.scale.set(1.12, 0.82, 0.52);
-    pec.position.set(side * 0.086, 0.155, 0.105);
-    pec.rotation.y = side * 0.18;
-    pec.castShadow = true;
-    chest.add(pec);
-  }
-
-  // Sculpted Latissimus Dorsi (V-taper back wings)
-  const latsMat = regMuscle('lats');
-  for (const side of [-1, 1]) {
-    const lat = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.16, 10, 14), latsMat);
-    lat.scale.set(1.0, 1.0, 0.65);
-    lat.position.set(side * 0.125, 0.095, -0.072);
-    lat.rotation.z = side * -0.26;
-    lat.rotation.y = side * -0.22;
-    lat.castShadow = true;
-    chest.add(lat);
-  }
-
-  // Upper Back (Traps + Rhomboids)
-  const ubMat = regMuscle('upper-back');
-  const trap = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.16, 16), ubMat);
-  trap.scale.set(1.18, 1, 0.62);
-  trap.position.set(0, 0.265, -0.02);
-  chest.add(trap);
-
-  for (const side of [-1, 1]) {
-    const rhomb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), ubMat);
-    rhomb.scale.set(1.05, 1.15, 0.55);
-    rhomb.position.set(side * 0.075, 0.185, -0.102);
-    chest.add(rhomb);
-  }
-
-  // --- NECK & HEAD ---
-  const neck = new THREE.Group();
-  neck.position.set(0, 0.29, 0);
-  chest.add(neck);
-
-  const neckMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.068, 0.11, 14), bodyMat);
-  neckMesh.position.set(0, 0.04, 0);
-  neck.add(neckMesh);
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 20, 18), bodyMat);
-  head.scale.set(0.88, 1.12, 0.96);
-  head.position.set(0, 0.175, 0.012);
-  head.castShadow = true;
-  neck.add(head);
-
-  const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.052, 0.075, 14), bodyMat);
-  jaw.scale.set(0.95, 1, 0.92);
-  jaw.position.set(0, 0.115, 0.032);
-  neck.add(jaw);
-
-  // --- ARMS (Left = +X, Right = -X) ---
-  function buildArm(side: 1 | -1) {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.235, 0.225, 0);
-    chest.add(shoulder);
-
-    // 3-head Deltoid Caps
-    const fDelt = new THREE.Mesh(new THREE.SphereGeometry(0.062, 14, 12), regMuscle('front-delts'));
-    fDelt.scale.set(0.88, 1.1, 0.85);
-    fDelt.position.set(side * 0.008, -0.005, 0.038);
-    shoulder.add(fDelt);
-
-    const sDelt = new THREE.Mesh(new THREE.SphereGeometry(0.066, 14, 12), regMuscle('side-delts'));
-    sDelt.scale.set(0.92, 1.18, 0.95);
-    sDelt.position.set(side * 0.025, -0.01, 0);
-    sDelt.castShadow = true;
-    shoulder.add(sDelt);
-
-    const rDelt = new THREE.Mesh(new THREE.SphereGeometry(0.060, 14, 12), regMuscle('rear-delts'));
-    rDelt.scale.set(0.88, 1.08, 0.85);
-    rDelt.position.set(side * 0.006, -0.005, -0.038);
-    shoulder.add(rDelt);
-
-    // Upper Arm Core
-    const upperCore = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.21, 8, 14), bodyMat);
-    upperCore.position.set(0, -0.145, 0);
-    upperCore.castShadow = true;
-    shoulder.add(upperCore);
-
-    // Sculpted Bicep Belly (front)
-    const bicep = new THREE.Mesh(new THREE.SphereGeometry(0.046, 14, 12), regMuscle('biceps'));
-    bicep.scale.set(0.86, 1.65, 0.88);
-    bicep.position.set(0, -0.145, 0.026);
-    bicep.castShadow = true;
-    shoulder.add(bicep);
-
-    // Sculpted Tricep Belly (rear)
-    const tricep = new THREE.Mesh(new THREE.SphereGeometry(0.048, 14, 12), regMuscle('triceps'));
-    tricep.scale.set(0.92, 1.72, 0.88);
-    tricep.position.set(0, -0.14, -0.028);
-    tricep.castShadow = true;
-    shoulder.add(tricep);
-
-    // Elbow & Forearm
-    const elbow = new THREE.Group();
-    elbow.position.set(0, -0.285, 0);
-    shoulder.add(elbow);
-
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.029, 0.25, 14), regMuscle('forearms'));
-    forearm.position.set(0, -0.125, 0);
-    forearm.castShadow = true;
-    elbow.add(forearm);
-
-    const grip = new THREE.Group();
-    grip.position.set(0, -0.275, 0);
-    elbow.add(grip);
-
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), bodyMat);
-    hand.scale.set(0.85, 1.15, 0.85);
-    grip.add(hand);
-
-    return { shoulder, elbow, grip };
-  }
-
-  const armL = buildArm(1);
-  const armR = buildArm(-1);
-
-  // --- LEGS (Left = +X, Right = -X) ---
-  function buildLeg(side: 1 | -1) {
-    const hip = new THREE.Group();
-    hip.position.set(side * 0.105, -0.06, 0);
-    pelvis.add(hip);
-
-    // Shorts leg sleeve
-    const shortLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.078, 0.18, 16), shortsMat);
-    shortLeg.position.set(0, -0.09, 0);
-    shortLeg.castShadow = true;
-    hip.add(shortLeg);
-
-    // Thigh Core
-    const thighCore = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.056, 0.39, 16), bodyMat);
-    thighCore.position.set(0, -0.22, 0);
-    thighCore.castShadow = true;
-    hip.add(thighCore);
-
-    // Sculpted Quadriceps (front thigh)
-    const quad = new THREE.Mesh(new THREE.SphereGeometry(0.066, 14, 12), regMuscle('quads'));
-    quad.scale.set(0.98, 2.25, 0.85);
-    quad.position.set(0, -0.24, 0.032);
-    quad.castShadow = true;
-    hip.add(quad);
-
-    // Sculpted Hamstrings (rear thigh)
-    const ham = new THREE.Mesh(new THREE.SphereGeometry(0.062, 14, 12), regMuscle('hamstrings'));
-    ham.scale.set(0.92, 2.15, 0.82);
-    ham.position.set(0, -0.23, -0.034);
-    hip.add(ham);
-
-    // Knee & Shin
-    const knee = new THREE.Group();
-    knee.position.set(0, -0.43, 0);
-    hip.add(knee);
-
-    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.054, 12, 10), bodyMat);
-    knee.add(kneeCap);
-
-    const shinCore = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.036, 0.39, 14), bodyMat);
-    shinCore.position.set(0, -0.195, 0);
-    shinCore.castShadow = true;
-    knee.add(shinCore);
-
-    // Sculpted Calf Gastrocnemius
-    const calf = new THREE.Mesh(new THREE.SphereGeometry(0.052, 14, 12), regMuscle('calves'));
-    calf.scale.set(0.92, 1.85, 0.92);
-    calf.position.set(0, -0.155, -0.028);
-    calf.castShadow = true;
-    knee.add(calf);
-
-    // Ankle & Sneaker
-    const ankle = new THREE.Group();
-    ankle.position.set(0, -0.405, 0);
-    knee.add(ankle);
-
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.068, 0.22), shoeMat);
-    shoe.position.set(0, -0.015, 0.055);
-    shoe.castShadow = true;
-    ankle.add(shoe);
-
-    return { hip, knee, ankle };
-  }
-
-  const legL = buildLeg(1);
-  const legR = buildLeg(-1);
-
-  // --- EQUIPMENT ---
+  // Gym equipment props in world space
   const flatBench = createFlatBench();
   const uprightBench = createUprightBench();
   const pullupRack = createPullupRack();
   const { group: spinBike, crank: bikeCrank } = createSpinBike();
+
   const stepBlock = new THREE.Group();
   const stepMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.56, 0.10, 0.28),
-    new THREE.MeshStandardMaterial({ color: 0x1d2432, roughness: 0.65, metalness: 0.2 })
+    new THREE.BoxGeometry(0.54, 0.10, 0.28),
+    new THREE.MeshStandardMaterial({ color: 0x1c2331, roughness: 0.65, metalness: 0.2 })
   );
   stepMesh.position.set(0, 0.05, 0);
   stepMesh.receiveShadow = true;
   stepBlock.add(stepMesh);
 
   const mat = new THREE.Mesh(
-    new THREE.BoxGeometry(0.85, 0.018, 1.95),
-    new THREE.MeshStandardMaterial({ color: 0x172030, roughness: 0.85, metalness: 0.05 })
+    new THREE.BoxGeometry(0.84, 0.018, 1.92),
+    new THREE.MeshStandardMaterial({ color: 0x161f2f, roughness: 0.85, metalness: 0.05 })
   );
   mat.position.set(0, 0.009, 0);
   mat.receiveShadow = true;
 
-  const dbL = createHexDumbbell(1);
-  const dbR = createHexDumbbell(1);
+  const dbL = createHexDumbbell(1.0);
+  const dbR = createHexDumbbell(1.0);
   const dbShared = createHexDumbbell(1.22);
 
-  armL.grip.add(dbL);
-  armR.grip.add(dbR);
-  root.add(dbShared);
+  group.add(flatBench, uprightBench, pullupRack, spinBike, stepBlock, mat, dbL, dbR, dbShared);
 
-  group.add(flatBench, uprightBench, pullupRack, spinBike, stepBlock, mat);
+  const dispose = () => {
+    materialCtrl.dispose();
+    modelRoot.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        (obj as THREE.Mesh).geometry.dispose();
+      }
+    });
+  };
 
   return {
     group,
-    root,
-    pelvis,
-    spine,
-    chest,
-    neck,
-    shoulderL: armL.shoulder,
-    shoulderR: armR.shoulder,
-    elbowL: armL.elbow,
-    elbowR: armR.elbow,
-    gripL: armL.grip,
-    gripR: armR.grip,
-    hipL: legL.hip,
-    hipR: legR.hip,
-    kneeL: legL.knee,
-    kneeR: legR.knee,
-    ankleL: legL.ankle,
-    ankleR: legL.ankle,
-    muscleMeshes,
+    modelRoot,
+    bones,
+    restTransforms,
+    materialCtrl,
     equipment: {
       flatBench,
       uprightBench,
@@ -599,522 +318,719 @@ export function buildMannequinRig(): MannequinRig {
       dbR,
       dbShared,
     },
+    dispose,
   };
 }
 
-function resetRig(rig: MannequinRig) {
-  const zero = (o: THREE.Object3D) => {
-    o.rotation.set(0, 0, 0);
-  };
-  rig.root.position.set(0, 0, 0);
-  rig.root.rotation.set(0, 0, 0);
-  rig.pelvis.position.set(0, 0.94, 0);
-  zero(rig.pelvis);
-  zero(rig.spine);
-  zero(rig.chest);
-  zero(rig.neck);
-  zero(rig.shoulderL);
-  zero(rig.shoulderR);
-  zero(rig.elbowL);
-  zero(rig.elbowR);
-  zero(rig.hipL);
-  zero(rig.hipR);
-  zero(rig.kneeL);
-  zero(rig.kneeR);
-  zero(rig.ankleL);
-  zero(rig.ankleR);
-  rig.equipment.dbL.rotation.set(0, 0, 0);
-  rig.equipment.dbR.rotation.set(0, 0, 0);
-  rig.equipment.dbL.position.set(0, 0, 0);
-  rig.equipment.dbR.position.set(0, 0, 0);
-  rig.equipment.dbShared.rotation.set(0, 0, 0);
-  rig.equipment.dbShared.position.set(0, 0, 0);
+// Reusable scratch math objects (zero GC allocations per frame)
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _vAT = new THREE.Vector3();
+const _vU = new THREE.Vector3();
+const _vV = new THREE.Vector3();
+const _vBGoal = new THREE.Vector3();
+const _vCur = new THREE.Vector3();
+const _vDes = new THREE.Vector3();
+const _qDelta = new THREE.Quaternion();
+const _qWorld = new THREE.Quaternion();
+const _qParent = new THREE.Quaternion();
+const _euler = new THREE.Euler();
 
-  rig.equipment.flatBench.visible = false;
-  rig.equipment.flatBench.position.set(0, 0, 0);
-  rig.equipment.flatBench.rotation.set(0, 0, 0);
-  rig.equipment.uprightBench.visible = false;
-  rig.equipment.pullupRack.visible = false;
-  rig.equipment.spinBike.visible = false;
-  rig.equipment.stepBlock.visible = false;
-  rig.equipment.mat.visible = false;
-  rig.equipment.dbL.visible = false;
-  rig.equipment.dbR.visible = false;
-  rig.equipment.dbShared.visible = false;
+function applyLocalEulerDelta(bone: THREE.Bone | undefined, rx: number, ry: number, rz: number) {
+  if (!bone) return;
+  _euler.set(rx, ry, rz, 'XYZ');
+  _qDelta.setFromEuler(_euler);
+  bone.quaternion.multiply(_qDelta);
 }
 
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-
-export function updateMuscleHighlights(
-  rig: MannequinRig,
-  primary: MuscleId[],
-  secondary: MuscleId[],
-  intensity01: number,
-  wrongMode: boolean
+function rotateBoneToAim(
+  bone: THREE.Bone,
+  bonePosWorld: THREE.Vector3,
+  childPosWorld: THREE.Vector3,
+  desiredDirWorld: THREE.Vector3
 ) {
-  const baseColor = new THREE.Color(0xd6dce6);
-  const primColor = new THREE.Color(0xf96630);
-  const primEmissive = new THREE.Color(0xff3808);
-  const secColor = new THREE.Color(0xe6a168);
-  const secEmissive = new THREE.Color(0xd97706);
-  const errColor = new THREE.Color(0xef4444);
-  const errEmissive = new THREE.Color(0xdc2626);
+  _vCur.copy(childPosWorld).sub(bonePosWorld);
+  if (_vCur.lengthSq() < 1e-8) return;
+  _vCur.normalize();
+  _vDes.copy(desiredDirWorld);
+  if (_vDes.lengthSq() < 1e-8) return;
+  _vDes.normalize();
 
-  const pulse = 0.45 + 0.55 * intensity01;
-
-  for (const [id, mats] of Object.entries(rig.muscleMeshes) as [MuscleId, THREE.MeshStandardMaterial[]][]) {
-    const isPrim = primary.includes(id);
-    const isSec = secondary.includes(id);
-
-    for (const mat of mats) {
-      if (wrongMode && isPrim) {
-        mat.color.copy(baseColor).lerp(errColor, 0.55);
-        mat.emissive.copy(errEmissive);
-        mat.emissiveIntensity = 0.35 + 0.4 * pulse;
-      } else if (isPrim) {
-        mat.color.copy(baseColor).lerp(primColor, 0.55 + 0.42 * intensity01);
-        mat.emissive.copy(primEmissive);
-        mat.emissiveIntensity = 0.28 + 0.72 * pulse;
-      } else if (isSec) {
-        mat.color.copy(baseColor).lerp(secColor, 0.35 + 0.25 * intensity01);
-        mat.emissive.copy(secEmissive);
-        mat.emissiveIntensity = 0.12 + 0.26 * pulse;
-      } else {
-        mat.color.copy(baseColor);
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0;
-      }
-    }
+  _qDelta.setFromUnitVectors(_vCur, _vDes);
+  bone.getWorldQuaternion(_qWorld);
+  _qWorld.premultiply(_qDelta);
+  if (bone.parent) {
+    bone.parent.getWorldQuaternion(_qParent);
+    bone.quaternion.copy(_qParent.invert().multiply(_qWorld));
+  } else {
+    bone.quaternion.copy(_qWorld);
   }
+  bone.updateMatrixWorld(true);
 }
 
 /**
- * Applies biomechanically accurate 3D pose for any of the 27 exercises.
+ * World-space Analytic 2-Bone Inverse Kinematics.
+ * Places boneEnd precisely on targetWorld while bending boneB cleanly toward poleWorld.
+ */
+function solveTwoBoneIK(
+  boneA: THREE.Bone | undefined,
+  boneB: THREE.Bone | undefined,
+  boneEnd: THREE.Bone | undefined,
+  targetWorld: THREE.Vector3,
+  poleWorld: THREE.Vector3
+) {
+  if (!boneA || !boneB || !boneEnd) return;
+  boneA.updateMatrixWorld(true);
+
+  boneA.getWorldPosition(_vA);
+  boneB.getWorldPosition(_vB);
+  boneEnd.getWorldPosition(_vC);
+
+  const l1 = _vA.distanceTo(_vB);
+  const l2 = _vB.distanceTo(_vC);
+  if (l1 < 1e-4 || l2 < 1e-4) return;
+
+  _vAT.copy(targetWorld).sub(_vA);
+  const rawDist = _vAT.length();
+  if (rawDist < 1e-5) return;
+
+  const minD = Math.abs(l1 - l2) + 0.008;
+  const maxD = l1 + l2 - 0.006;
+  const d = Math.max(minD, Math.min(maxD, rawDist));
+
+  _vU.copy(_vAT).divideScalar(rawDist);
+
+  // Bend plane normal orthogonal to u, directed toward poleWorld
+  _vV.copy(poleWorld).sub(_vA);
+  const proj = _vV.dot(_vU);
+  _vV.addScaledVector(_vU, -proj);
+  if (_vV.lengthSq() < 1e-6) {
+    _vV.set(0, 0, 1).cross(_vU);
+    if (_vV.lengthSq() < 1e-6) _vV.set(1, 0, 0);
+  }
+  _vV.normalize();
+
+  const cosAlpha = Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)));
+  const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+
+  _vBGoal.copy(_vA).addScaledVector(_vU, l1 * cosAlpha).addScaledVector(_vV, l1 * sinAlpha);
+
+  // Aim upper segment A -> B_goal
+  _vDes.copy(_vBGoal).sub(_vA);
+  rotateBoneToAim(boneA, _vA, _vB, _vDes);
+
+  // Aim lower segment B -> targetWorld
+  boneB.getWorldPosition(_vB);
+  boneEnd.getWorldPosition(_vC);
+  _vDes.copy(targetWorld).sub(_vB);
+  rotateBoneToAim(boneB, _vB, _vC, _vDes);
+}
+
+function resetRig(rig: AnatomyRig) {
+  for (const [name, rest] of Object.entries(rig.restTransforms)) {
+    const b = rig.bones[name];
+    if (!b) continue;
+    b.position.copy(rest.pos);
+    b.quaternion.copy(rest.quat);
+  }
+  rig.modelRoot.position.set(0, 0, 0);
+  rig.modelRoot.rotation.set(0, 0, 0);
+
+  const eq = rig.equipment;
+  eq.flatBench.visible = false;
+  eq.flatBench.position.set(0, 0, 0);
+  eq.flatBench.rotation.set(0, 0, 0);
+  eq.uprightBench.visible = false;
+  eq.pullupRack.visible = false;
+  eq.spinBike.visible = false;
+  eq.stepBlock.visible = false;
+  eq.mat.visible = false;
+  eq.dbL.visible = false;
+  eq.dbR.visible = false;
+  eq.dbShared.visible = false;
+  eq.dbL.rotation.set(0, 0, 0);
+  eq.dbR.rotation.set(0, 0, 0);
+  eq.dbShared.rotation.set(0, 0, 0);
+}
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+const _handDir = new THREE.Vector3();
+
+function curlGripFingers(bones: Record<string, THREE.Bone>, side: 'L' | 'R') {
+  const fingers = ['index', 'middle', 'ring', 'pinky'];
+  for (const f of fingers) {
+    applyLocalEulerDelta(bones[`${f}_01${side}`], 1.15, 0, 0);
+    applyLocalEulerDelta(bones[`${f}_02${side}`], 1.35, 0, 0);
+    applyLocalEulerDelta(bones[`${f}_03${side}`], 0.95, 0, 0);
+  }
+  const s = side === 'L' ? 1 : -1;
+  applyLocalEulerDelta(bones[`thumb_01${side}`], 0.55, 0, s * -0.45);
+  applyLocalEulerDelta(bones[`thumb_02${side}`], 0.65, 0, 0);
+  applyLocalEulerDelta(bones[`thumb_03${side}`], 0.55, 0, 0);
+}
+
+function attachDumbbellToHand(
+  rig: AnatomyRig,
+  db: THREE.Group,
+  side: 'L' | 'R',
+  offsetY = 0,
+  rx = 0,
+  ry = 0,
+  rz = 0
+) {
+  const handBone = rig.bones[`hand${side}`];
+  if (!handBone) return;
+  curlGripFingers(rig.bones, side);
+  handBone.updateMatrixWorld(true);
+  handBone.getWorldPosition(_vC);
+  // Shift slightly forward along palm (+Y of hand bone) so handle sits inside the closed fist
+  _handDir.set(0, 1, 0).transformDirection(handBone.matrixWorld);
+  db.position.copy(_vC).addScaledVector(_handDir, 0.068);
+  db.position.y += offsetY;
+  db.rotation.set(rx, ry, rz);
+  db.visible = true;
+}
+
+function solveArms(
+  rig: AnatomyRig,
+  handL: THREE.Vector3,
+  poleL: THREE.Vector3,
+  handR: THREE.Vector3,
+  poleR: THREE.Vector3
+) {
+  solveTwoBoneIK(rig.bones.upperarmL, rig.bones.forearmL, rig.bones.handL, handL, poleL);
+  solveTwoBoneIK(rig.bones.upperarmR, rig.bones.forearmR, rig.bones.handR, handR, poleR);
+}
+
+function solveLegs(
+  rig: AnatomyRig,
+  footL: THREE.Vector3,
+  kneeL: THREE.Vector3,
+  footR: THREE.Vector3,
+  kneeR: THREE.Vector3
+) {
+  solveTwoBoneIK(rig.bones.thighL, rig.bones.shinL, rig.bones.footL, footL, kneeL);
+  solveTwoBoneIK(rig.bones.thighR, rig.bones.shinR, rig.bones.footR, footR, kneeR);
+}
+
+/**
+ * Applies exact 2-Bone IK biomechanical pose for any of the 27 exercises.
  * phase01 in [0, 1): 0 = start, 0.5 = peak contraction, 1 = start.
- * Returns normalized muscle activation intensity [0, 1].
  */
 export function applyExercisePose(
-  rig: MannequinRig,
+  rig: AnatomyRig,
   key: VisualDemoKey,
   phase01: number,
   wrongMode: boolean
 ): number {
   resetRig(rig);
-  const p = 0.5 - 0.5 * Math.cos(phase01 * Math.PI * 2); // smooth 0 -> 1 -> 0
+  const p = 0.5 - 0.5 * Math.cos(phase01 * Math.PI * 2);
   const cyc = phase01 * Math.PI * 2;
   const s = Math.sin(cyc);
   const c = Math.cos(cyc);
-
+  const b = rig.bones;
   const eq = rig.equipment;
+
+  const updateWorld = () => rig.group.updateMatrixWorld(true);
 
   switch (key) {
     case 'bench-press': {
       eq.flatBench.visible = true;
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      // Supine on flat bench: head toward -Z, hips near +Z front end so knees drop cleanly off the pad to the floor
-      rig.pelvis.position.set(0, 0.54, 0.30);
-      rig.pelvis.rotation.x = -Math.PI / 2;
-      rig.spine.rotation.x = 0.06; // gentle thoracic arch
-      rig.hipL.rotation.set(0.32, 0, 0.34);
-      rig.hipR.rotation.set(0.32, 0, -0.34);
-      rig.kneeL.rotation.x = 1.24;
-      rig.kneeR.rotation.x = 1.24;
+      // Supine on flat bench: head at -Z, hips near +Z edge so legs straddle cleanly to floor
+      b.pelvis.position.set(0, 0.56, 0.22);
+      applyLocalEulerDelta(b.pelvis, -Math.PI / 2, 0, 0);
+      applyLocalEulerDelta(b.spine_02, -0.06, 0, 0); // subtle thoracic arch
+      updateWorld();
+
+      // Feet planted firmly on floor on both sides of bench
+      solveLegs(
+        rig,
+        v3(0.28, 0.06, 0.56),
+        v3(0.32, 0.54, 0.62),
+        v3(-0.28, 0.06, 0.56),
+        v3(-0.32, 0.54, 0.62)
+      );
 
       if (wrongMode) {
-        // WRONG: Elbows flared wide at 90° T-shape!
-        rig.shoulderL.rotation.set(-Math.PI / 2, 0, lerp(1.52, 0.32, p));
-        rig.shoulderR.rotation.set(-Math.PI / 2, 0, lerp(-1.52, -0.32, p));
-        rig.elbowL.rotation.set(0, 0, lerp(-1.45, -0.18, p));
-        rig.elbowR.rotation.set(0, 0, lerp(1.45, 0.18, p));
+        // WRONG (Image 3 top): Elbows flared straight out 90° T-shape, dumbbells wide & flat
+        const hx = lerp(0.42, 0.34, p);
+        const hy = lerp(0.75, 1.04, p);
+        const hz = -0.29; // directly in line with shoulders!
+        solveArms(
+          rig,
+          v3(hx, hy, hz),
+          v3(0.65, 0.42, -0.29),
+          v3(-hx, hy, hz),
+          v3(-0.65, 0.42, -0.29)
+        );
+        attachDumbbellToHand(rig, eq.dbL, 'L', 0.02, 0, 0, 0);
+        attachDumbbellToHand(rig, eq.dbR, 'R', 0.02, 0, 0, 0);
       } else {
-        // CORRECT: Elbows tucked ~45° toward ribs, pressing up & converging slightly
-        rig.shoulderL.rotation.set(lerp(-0.92, -1.55, p), lerp(0.45, 0.12, p), lerp(0.88, 0.18, p));
-        rig.shoulderR.rotation.set(lerp(-0.92, -1.55, p), lerp(-0.45, -0.12, p), lerp(-0.88, -0.18, p));
-        rig.elbowL.rotation.set(lerp(-1.35, -0.16, p), 0, lerp(-0.35, -0.05, p));
-        rig.elbowR.rotation.set(lerp(-1.35, -0.16, p), 0, lerp(0.35, 0.05, p));
-        eq.dbL.rotation.y = 0.35;
-        eq.dbR.rotation.y = -0.35;
+        // CORRECT (Image 3 bottom): Elbows tucked ~45° toward torso, forearms vertical at bottom,
+        // dumbbells converging cleanly together over mid-chest at top!
+        const hx = lerp(0.33, 0.145, p);
+        const hy = lerp(0.73, 1.04, p);
+        const hz = lerp(-0.17, -0.23, p);
+        solveArms(
+          rig,
+          v3(hx, hy, hz),
+          v3(0.42, 0.36, -0.02), // tucked 45° toward ribs!
+          v3(-hx, hy, hz),
+          v3(-0.42, 0.36, -0.02)
+        );
+        attachDumbbellToHand(rig, eq.dbL, 'L', 0.02, 0, 0.38, 0);
+        attachDumbbellToHand(rig, eq.dbR, 'R', 0.02, 0, -0.38, 0);
       }
       return p;
     }
 
     case 'squeeze-press': {
       eq.flatBench.visible = true;
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      rig.pelvis.position.set(0, 0.54, 0.30);
-      rig.pelvis.rotation.x = -Math.PI / 2;
-      rig.hipL.rotation.set(0.32, 0, 0.34);
-      rig.hipR.rotation.set(0.32, 0, -0.34);
-      rig.kneeL.rotation.x = 1.24;
-      rig.kneeR.rotation.x = 1.24;
+      b.pelvis.position.set(0, 0.56, 0.22);
+      applyLocalEulerDelta(b.pelvis, -Math.PI / 2, 0, 0);
+      updateWorld();
 
-      // Neutral grip dumbbells oriented parallel along body axis
-      eq.dbL.rotation.y = Math.PI / 2;
-      eq.dbR.rotation.y = Math.PI / 2;
+      solveLegs(
+        rig,
+        v3(0.28, 0.06, 0.56),
+        v3(0.32, 0.54, 0.62),
+        v3(-0.28, 0.06, 0.56),
+        v3(-0.32, 0.54, 0.62)
+      );
+
       if (wrongMode) {
         // WRONG: Dumbbells drifting far apart losing squeeze
-        rig.shoulderL.rotation.set(lerp(-0.85, -1.52, p), 0, lerp(1.05, 0.65, p));
-        rig.shoulderR.rotation.set(lerp(-0.85, -1.52, p), 0, lerp(-1.05, -0.65, p));
-        rig.elbowL.rotation.set(lerp(-1.4, -0.2, p), 0, 0);
-        rig.elbowR.rotation.set(lerp(-1.4, -0.2, p), 0, 0);
+        const hx = lerp(0.32, 0.34, p);
+        const hy = lerp(0.74, 1.03, p);
+        solveArms(rig, v3(hx, hy, -0.18), v3(0.48, 0.38, -0.05), v3(-hx, hy, -0.18), v3(-0.48, 0.38, -0.05));
       } else {
-        // CORRECT: Tightly pressed together over sternum
-        rig.shoulderL.rotation.set(lerp(-0.48, -1.52, p), 0.15, lerp(0.35, -0.14, p));
-        rig.shoulderR.rotation.set(lerp(-0.48, -1.52, p), -0.15, lerp(-0.35, 0.14, p));
-        rig.elbowL.rotation.set(lerp(-1.62, -0.18, p), 0, lerp(-0.48, -0.05, p));
-        rig.elbowR.rotation.set(lerp(-1.62, -0.18, p), 0, lerp(0.48, 0.05, p));
+        // CORRECT: Neutral grip hex dumbbells pressed flush side-by-side over sternum
+        const hx = 0.085;
+        const hy = lerp(0.74, 1.04, p);
+        const hz = -0.19;
+        solveArms(rig, v3(hx, hy, hz), v3(0.38, 0.38, -0.04), v3(-hx, hy, hz), v3(-0.38, 0.38, -0.04));
       }
+      attachDumbbellToHand(rig, eq.dbL, 'L', 0.02, 0, Math.PI / 2, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', 0.02, 0, Math.PI / 2, 0);
       return p;
     }
 
     case 'shoulder-press': {
       eq.uprightBench.visible = true;
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      rig.pelvis.position.set(0, 0.56, 0.04);
-      rig.hipL.rotation.x = -1.48;
-      rig.hipR.rotation.x = -1.48;
-      rig.hipL.rotation.z = 0.22;
-      rig.hipR.rotation.z = -0.22;
-      rig.kneeL.rotation.x = 1.52;
-      rig.kneeR.rotation.x = 1.52;
+      b.pelvis.position.set(0, 0.56, 0.02);
+      if (wrongMode) {
+        applyLocalEulerDelta(b.spine_01, lerp(-0.12, -0.28, p), 0, 0);
+        applyLocalEulerDelta(b.spine_02, lerp(-0.10, -0.24, p), 0, 0);
+      } else {
+        applyLocalEulerDelta(b.spine_01, -0.06, 0, 0);
+      }
+      updateWorld();
+
+      solveLegs(
+        rig,
+        v3(0.22, 0.06, 0.44),
+        v3(0.22, 0.52, 0.46),
+        v3(-0.22, 0.06, 0.44),
+        v3(-0.22, 0.52, 0.46)
+      );
 
       if (wrongMode) {
-        // WRONG: Hyper-arching lower back backward & flared arms behind ears
-        rig.spine.rotation.x = lerp(-0.18, -0.44, p);
-        rig.shoulderL.rotation.set(0, 0, lerp(1.65, 2.75, p));
-        rig.shoulderR.rotation.set(0, 0, lerp(-1.65, -2.75, p));
-        rig.elbowL.rotation.set(0, 0, lerp(1.42, 0.22, p));
-        rig.elbowR.rotation.set(0, 0, lerp(-1.42, -0.22, p));
+        // WRONG: Elbows flared far behind ears + hyper-arched back
+        const hx = lerp(0.36, 0.30, p);
+        const hy = lerp(1.18, 1.56, p);
+        solveArms(rig, v3(hx, hy, -0.18), v3(0.55, 0.96, -0.30), v3(-hx, hy, -0.18), v3(-0.55, 0.96, -0.30));
       } else {
-        // CORRECT: Neutral braced spine, elbows ~30° forward in scapular plane
-        rig.spine.rotation.x = -0.06;
-        rig.shoulderL.rotation.set(lerp(-0.45, -0.15, p), 0, lerp(1.42, 2.86, p));
-        rig.shoulderR.rotation.set(lerp(-0.45, -0.15, p), 0, lerp(-1.42, -2.86, p));
-        rig.elbowL.rotation.set(0, 0, lerp(1.48, 0.18, p));
-        rig.elbowR.rotation.set(0, 0, lerp(-1.48, -0.18, p));
+        // CORRECT: Neutral back, elbows ~30° forward in scapular plane, pressing smoothly overhead
+        const hx = lerp(0.31, 0.16, p);
+        const hy = lerp(1.17, 1.59, p);
+        const hz = lerp(0.06, -0.02, p);
+        solveArms(rig, v3(hx, hy, hz), v3(0.46, 0.96, 0.16), v3(-hx, hy, hz), v3(-0.46, 0.96, 0.16));
       }
+      attachDumbbellToHand(rig, eq.dbL, 'L', 0.01, 0, 0.2, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', 0.01, 0, -0.2, 0);
       return p;
     }
 
     case 'lateral-raise': {
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      rig.hipL.rotation.z = 0.08;
-      rig.hipR.rotation.z = -0.08;
-      eq.dbL.rotation.y = Math.PI / 2;
-      eq.dbR.rotation.y = Math.PI / 2;
+      b.pelvis.position.set(0, 0.86, 0);
+      if (wrongMode) {
+        applyLocalEulerDelta(b.spine_01, lerp(0.14, -0.22, p), 0, 0);
+      } else {
+        applyLocalEulerDelta(b.spine_01, 0.12, 0, 0); // athletic 10° slight forward lean
+      }
+      updateWorld();
+
+      solveLegs(
+        rig,
+        v3(0.14, 0.06, 0),
+        v3(0.15, 0.46, 0.14),
+        v3(-0.14, 0.06, 0),
+        v3(-0.15, 0.46, 0.14)
+      );
 
       if (wrongMode) {
-        // WRONG: Swinging torso backward & lifting way too high shrugging traps
-        rig.spine.rotation.x = lerp(0.18, -0.22, p);
-        rig.shoulderL.rotation.set(0, 0, lerp(0.15, 2.15, p));
-        rig.shoulderR.rotation.set(0, 0, lerp(-0.15, -2.15, p));
-        rig.elbowL.rotation.set(-0.2, 0, 0);
-        rig.elbowR.rotation.set(-0.2, 0, 0);
+        // WRONG: Swinging way above shoulder height with shrugged traps
+        const hx = lerp(0.26, 0.56, p);
+        const hy = lerp(0.84, 1.62, p);
+        solveArms(rig, v3(hx, hy, 0.02), v3(0.45, 1.15, -0.20), v3(-hx, hy, 0.02), v3(-0.45, 1.15, -0.20));
       } else {
-        // CORRECT: Slight 10° athletic forward hinge, scapular plane raise to exact shoulder height
-        rig.spine.rotation.x = 0.14;
-        rig.shoulderL.rotation.set(lerp(-0.08, -0.28, p), 0, lerp(0.14, 1.48, p));
-        rig.shoulderR.rotation.set(lerp(-0.08, -0.28, p), 0, lerp(-0.14, -1.48, p));
-        rig.elbowL.rotation.set(-0.26, 0, 0.14);
-        rig.elbowR.rotation.set(-0.26, 0, -0.14);
+        // CORRECT: Scapular plane raise to exact shoulder height, soft elbow bend
+        const hx = lerp(0.25, 0.66, p);
+        const hy = lerp(0.84, 1.36, p);
+        const hz = lerp(0.05, 0.16, p);
+        solveArms(rig, v3(hx, hy, hz), v3(0.45, 1.12, -0.22), v3(-hx, hy, hz), v3(-0.45, 1.12, -0.22));
       }
+      attachDumbbellToHand(rig, eq.dbL, 'L', 0, 0, Math.PI / 2, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', 0, 0, Math.PI / 2, 0);
       return p;
     }
 
     case 'tricep-ext': {
       eq.flatBench.visible = true;
-      eq.dbShared.visible = true;
-      rig.pelvis.position.set(0, 0.56, 0.04);
-      rig.hipL.rotation.x = -1.48;
-      rig.hipR.rotation.x = -1.48;
-      rig.hipL.rotation.z = 0.24;
-      rig.hipR.rotation.z = -0.24;
-      rig.kneeL.rotation.x = 1.52;
-      rig.kneeR.rotation.x = 1.52;
+      b.pelvis.position.set(0, 0.56, 0.04);
+      if (wrongMode) applyLocalEulerDelta(b.spine_01, lerp(-0.10, -0.26, p), 0, 0);
+      updateWorld();
 
+      solveLegs(
+        rig,
+        v3(0.24, 0.06, 0.44),
+        v3(0.24, 0.52, 0.46),
+        v3(-0.24, 0.06, 0.44),
+        v3(-0.24, 0.52, 0.46)
+      );
+
+      const hy = lerp(1.16, 1.60, p);
+      const hz = lerp(-0.22, -0.05, p);
       if (wrongMode) {
-        // WRONG: Elbows flared wide out to sides & lower back overarching
-        rig.spine.rotation.x = lerp(-0.12, -0.32, p);
-        rig.shoulderL.rotation.set(-2.55, 0, 0.62);
-        rig.shoulderR.rotation.set(-2.55, 0, -0.62);
-        rig.elbowL.rotation.set(lerp(-1.85, -0.25, p), 0, -0.45);
-        rig.elbowR.rotation.set(lerp(-1.85, -0.25, p), 0, 0.45);
+        // WRONG: Elbows flared wide out to sides
+        solveArms(rig, v3(0.08, hy, hz), v3(0.55, 1.32, -0.06), v3(-0.08, hy, hz), v3(-0.55, 1.32, -0.06));
       } else {
-        // CORRECT: Upper arms locked vertical near ears, pure elbow extension
-        rig.spine.rotation.x = 0.02;
-        rig.shoulderL.rotation.set(-3.02, 0, -0.06);
-        rig.shoulderR.rotation.set(-3.02, 0, 0.06);
-        rig.elbowL.rotation.set(lerp(-2.05, -0.16, p), 0, -0.14);
-        rig.elbowR.rotation.set(lerp(-2.05, -0.16, p), 0, 0.14);
+        // CORRECT: Upper arms vertical & tucked tightly beside ears!
+        solveArms(rig, v3(0.06, hy, hz), v3(0.16, 1.48, 0.08), v3(-0.06, hy, hz), v3(-0.16, 1.48, 0.08));
       }
-      // Position shared vertical hex dumbbell smoothly between both hands
-      eq.dbShared.rotation.z = Math.PI / 2;
-      eq.dbShared.position.set(0, lerp(1.38, 1.88, p), lerp(-0.20, -0.02, p));
+      curlGripFingers(b, 'L'); curlGripFingers(b, 'R'); eq.dbShared.visible = true;
+      eq.dbShared.position.set(0, hy + 0.02, hz - 0.02);
+      eq.dbShared.rotation.set(0, 0, Math.PI / 2);
       return p;
     }
 
     case 'cycling': {
-      eq.spinBike.visible = true;
+      curlGripFingers(b, 'L'); curlGripFingers(b, 'R'); eq.spinBike.visible = true;
       eq.bikeCrank.rotation.x = cyc;
       const saddleDrop = wrongMode ? -0.14 : 0;
-      rig.pelvis.position.set(0, 0.96 + saddleDrop, -0.30);
-      rig.spine.rotation.x = wrongMode ? 0.68 : 0.42;
-      rig.chest.rotation.x = wrongMode ? 0.22 : 0.08;
-      rig.neck.rotation.x = -0.28;
+      b.pelvis.position.set(0, 0.90 + saddleDrop, -0.30);
+      applyLocalEulerDelta(b.spine_01, wrongMode ? 0.44 : 0.28, 0, 0);
+      applyLocalEulerDelta(b.spine_02, wrongMode ? 0.28 : 0.16, 0, 0);
+      applyLocalEulerDelta(b.neck, -0.26, 0, 0);
+      updateWorld();
 
-      // Hands resting on handlebars
-      rig.shoulderL.rotation.set(-1.05, 0, -0.06);
-      rig.shoulderR.rotation.set(-1.05, 0, 0.06);
-      rig.elbowL.rotation.set(-0.28, 0, 0);
-      rig.elbowR.rotation.set(-0.28, 0, 0);
+      // Hands locked cleanly onto handlebars at (x=±0.20, y=0.90, z=0.30)
+      solveArms(
+        rig,
+        v3(0.20, 0.90, 0.30),
+        v3(0.32, 0.98, -0.05),
+        v3(-0.20, 0.90, 0.30),
+        v3(-0.32, 0.98, -0.05)
+      );
 
-      // Continuous cyclic pedaling synced to bike crank
-      const legBias = wrongMode ? 0.35 : 0;
-      rig.hipL.rotation.x = -0.95 - 0.48 * c - legBias;
-      rig.kneeL.rotation.x = 1.05 + 0.56 * c + legBias * 1.4;
-      rig.hipR.rotation.x = -0.95 + 0.48 * c - legBias;
-      rig.kneeR.rotation.x = 1.05 - 0.56 * c + legBias * 1.4;
+      // Feet locked cleanly onto exact rotating crank pedals!
+      const r = 0.16;
+      const pedalLY = 0.34 + Math.cos(cyc) * r;
+      const pedalLZ = -0.04 + Math.sin(cyc) * r;
+      const pedalRY = 0.34 - Math.cos(cyc) * r;
+      const pedalRZ = -0.04 - Math.sin(cyc) * r;
+      solveLegs(
+        rig,
+        v3(0.18, pedalLY + 0.03, pedalLZ),
+        v3(0.20, 0.72, 0.42),
+        v3(-0.18, pedalRY + 0.03, pedalRZ),
+        v3(-0.20, 0.72, 0.42)
+      );
       return 0.5 + 0.5 * Math.abs(s);
     }
 
     case 'pullup-negative':
     case 'chinup-negative': {
-      eq.pullupRack.visible = true;
+      curlGripFingers(b, 'L'); curlGripFingers(b, 'R'); eq.pullupRack.visible = true;
       const isChin = key === 'chinup-negative';
-      // Phase 0 = top (chin over bar), Phase 0.5..1 = controlled slow descent to hang
       const drop = p;
-      const bodyY = lerp(1.34, 0.86, drop);
-      rig.pelvis.position.set(0, bodyY, 0);
-      rig.hipL.rotation.x = -0.22;
-      rig.hipR.rotation.x = -0.22;
-      rig.kneeL.rotation.x = 1.25;
-      rig.kneeR.rotation.x = 1.25;
-
+      const pelvisY = lerp(1.52, 1.12, drop);
+      b.pelvis.position.set(0, pelvisY, 0);
       if (wrongMode) {
-        // WRONG: Shrugged shoulders, hunched chest forward, swinging knees
-        rig.chest.rotation.x = 0.26;
-        rig.shoulderL.rotation.set(lerp(-1.4, -3.05, drop), 0, isChin ? 0.15 : 0.42);
-        rig.shoulderR.rotation.set(lerp(-1.4, -3.05, drop), 0, isChin ? -0.15 : -0.42);
-        rig.elbowL.rotation.set(lerp(-1.85, -0.05, drop), 0, 0);
-        rig.elbowR.rotation.set(lerp(-1.85, -0.05, drop), 0, 0);
+        applyLocalEulerDelta(b.spine_02, 0.22, 0, 0);
       } else {
-        // CORRECT: Proud chest, depressed scapula, smooth eccentric lowering
-        rig.spine.rotation.x = -0.08;
-        if (isChin) {
-          rig.shoulderL.rotation.set(lerp(-0.95, -3.02, drop), 0, lerp(0.18, 0.10, drop));
-          rig.shoulderR.rotation.set(lerp(-0.95, -3.02, drop), 0, lerp(-0.18, -0.10, drop));
-          rig.elbowL.rotation.set(lerp(-2.22, -0.12, drop), 0, 0);
-          rig.elbowR.rotation.set(lerp(-2.22, -0.12, drop), 0, 0);
-        } else {
-          rig.shoulderL.rotation.set(lerp(-0.65, -2.98, drop), 0, lerp(1.05, 0.34, drop));
-          rig.shoulderR.rotation.set(lerp(-0.65, -2.98, drop), 0, lerp(-1.05, -0.34, drop));
-          rig.elbowL.rotation.set(lerp(-1.95, -0.12, drop), 0, lerp(0.55, 0, drop));
-          rig.elbowR.rotation.set(lerp(-1.95, -0.12, drop), 0, lerp(-0.55, 0, drop));
-        }
+        applyLocalEulerDelta(b.spine_02, -0.08, 0, 0);
       }
-      return 1 - drop * 0.4; // eccentric tension stays high!
+      updateWorld();
+
+      // Hands locked 100% onto overhead pull-up bar at y = 2.24!
+      const gripX = isChin ? 0.21 : 0.36;
+      const elbowPoleZ = isChin ? 0.45 : -0.12;
+      solveArms(
+        rig,
+        v3(gripX, 2.24, 0),
+        v3(gripX + (wrongMode ? 0.32 : 0.14), pelvisY + 0.55, elbowPoleZ),
+        v3(-gripX, 2.24, 0),
+        v3(-gripX - (wrongMode ? 0.32 : 0.14), pelvisY + 0.55, elbowPoleZ)
+      );
+
+      // Legs crossed/bent neatly behind while hanging
+      solveLegs(
+        rig,
+        v3(0.08, pelvisY - 0.56, -0.26),
+        v3(0.12, pelvisY - 0.32, 0.28),
+        v3(-0.08, pelvisY - 0.56, -0.26),
+        v3(-0.12, pelvisY - 0.32, 0.28)
+      );
+      return 1 - drop * 0.35;
     }
 
     case 'one-arm-row': {
       eq.flatBench.visible = true;
-      eq.dbR.visible = true;
-      eq.dbR.rotation.y = Math.PI / 2;
       // Left knee & left hand planted on flat bench, right foot planted wide on floor, right arm rowing
-      rig.pelvis.position.set(-0.08, 0.78, -0.12);
-      rig.pelvis.rotation.x = 1.38; // horizontal tabletop torso facing +Z
-      rig.spine.rotation.x = wrongMode ? 0.42 : 0.04;
-      rig.spine.rotation.y = wrongMode ? lerp(0, -0.45, p) : 0; // twisting torso in wrong mode!
+      b.pelvis.position.set(-0.06, 0.80, -0.14);
+      applyLocalEulerDelta(b.pelvis, 1.38, 0, 0);
+      if (wrongMode) {
+        applyLocalEulerDelta(b.spine_01, 0.34, lerp(0, -0.35, p), 0);
+        applyLocalEulerDelta(b.spine_02, 0.24, 0, 0);
+      } else {
+        applyLocalEulerDelta(b.spine_01, 0.04, 0, 0);
+      }
+      applyLocalEulerDelta(b.neck, -0.45, 0, 0);
+      updateWorld();
 
-      // Left leg kneeling on bench
-      rig.hipL.rotation.x = 0.20;
-      rig.kneeL.rotation.x = 1.62;
-      // Right leg planted wide on floor
-      rig.hipR.rotation.x = -1.22;
-      rig.hipR.rotation.z = -0.26;
-      rig.kneeR.rotation.x = 0.25;
+      // Left knee on bench, right foot wide on floor
+      solveLegs(
+        rig,
+        v3(0.02, 0.46, -0.46),
+        v3(0.04, 0.48, -0.10),
+        v3(-0.34, 0.06, -0.18),
+        v3(-0.32, 0.44, 0.08)
+      );
 
-      // Left support arm planted straight down onto bench
-      rig.shoulderL.rotation.set(-1.42, 0, -0.12);
-      rig.elbowL.rotation.set(-0.08, 0, 0);
-
-      // Right working arm rowing back toward hip pocket
-      rig.shoulderR.rotation.set(lerp(-1.38, -0.15, p), 0, -0.08);
-      rig.elbowR.rotation.set(lerp(-0.12, -1.55, p), 0, 0);
+      // Left hand planted firmly on bench; right hand rowing cleanly from floor up to right hip!
+      const rowY = lerp(0.32, 0.72, p);
+      const rowZ = lerp(0.34, 0.08, p);
+      solveArms(
+        rig,
+        v3(0.05, 0.46, 0.38),
+        v3(0.14, 0.68, 0.25),
+        v3(-0.24, rowY, rowZ),
+        v3(-0.34, 1.05, -0.18)
+      );
+      attachDumbbellToHand(rig, eq.dbR, 'R', -0.02, 0, Math.PI / 2, 0);
       return p;
     }
 
     case 'bent-row': {
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      rig.pelvis.position.set(0, 0.88, -0.06);
-      rig.hipL.rotation.x = -0.35;
-      rig.hipR.rotation.x = -0.35;
-      rig.kneeL.rotation.x = 0.42;
-      rig.kneeR.rotation.x = 0.42;
-      rig.hipL.rotation.z = 0.08;
-      rig.hipR.rotation.z = -0.08;
-
+      b.pelvis.position.set(0, 0.82, -0.12);
       if (wrongMode) {
-        // WRONG: Severely rounded hunchback C-spine!
-        rig.pelvis.rotation.x = 0.55;
-        rig.spine.rotation.x = 0.45;
-        rig.chest.rotation.x = 0.35;
+        applyLocalEulerDelta(b.pelvis, 0.55, 0, 0);
+        applyLocalEulerDelta(b.spine_01, 0.38, 0, 0);
+        applyLocalEulerDelta(b.spine_02, 0.34, 0, 0);
       } else {
-        // CORRECT: Clean 45° hip hinge with laser-flat neutral spine
-        rig.pelvis.rotation.x = 0.88;
-        rig.spine.rotation.x = -0.05;
-        rig.chest.rotation.x = -0.04;
+        applyLocalEulerDelta(b.pelvis, 0.92, 0, 0);
+        applyLocalEulerDelta(b.spine_01, -0.04, 0, 0);
       }
-      rig.neck.rotation.x = -0.35;
-      rig.shoulderL.rotation.set(lerp(-0.88, 0.28, p), 0, 0.14);
-      rig.shoulderR.rotation.set(lerp(-0.88, 0.28, p), 0, -0.14);
-      rig.elbowL.rotation.set(lerp(-0.14, -1.52, p), 0, 0);
-      rig.elbowR.rotation.set(lerp(-0.14, -1.52, p), 0, 0);
+      applyLocalEulerDelta(b.neck, -0.35, 0, 0);
+      updateWorld();
+
+      solveLegs(
+        rig,
+        v3(0.15, 0.06, 0.02),
+        v3(0.16, 0.46, 0.22),
+        v3(-0.15, 0.06, 0.02),
+        v3(-0.16, 0.46, 0.22)
+      );
+
+      const hy = lerp(0.56, 0.86, p);
+      const hz = lerp(0.32, 0.08, p);
+      solveArms(
+        rig,
+        v3(0.24, hy, hz),
+        v3(0.34, 1.18, -0.22),
+        v3(-0.24, hy, hz),
+        v3(-0.34, 1.18, -0.22)
+      );
+      attachDumbbellToHand(rig, eq.dbL, 'L', -0.02, 0, 0.25, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', -0.02, 0, -0.25, 0);
       return p;
     }
 
     case 'rear-delt-fly': {
       eq.flatBench.visible = true;
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      rig.pelvis.position.set(0, 0.56, 0.28);
-      rig.hipL.rotation.x = -1.48;
-      rig.hipR.rotation.x = -1.48;
-      rig.hipL.rotation.z = 0.18;
-      rig.hipR.rotation.z = -0.18;
-      rig.kneeL.rotation.x = 1.52;
-      rig.kneeR.rotation.x = 1.52;
-
+      b.pelvis.position.set(0, 0.56, 0.28);
       if (wrongMode) {
-        // WRONG: Sitting too upright & shrugging arms high toward ears
-        rig.spine.rotation.x = 0.25;
-        rig.shoulderL.rotation.set(-0.35, 0, lerp(0.25, 1.92, p));
-        rig.shoulderR.rotation.set(-0.35, 0, lerp(-0.25, -1.92, p));
+        applyLocalEulerDelta(b.spine_01, 0.22, 0, 0);
       } else {
-        // CORRECT: Chest hinged deeply over thighs, wide reverse-fly sweep
-        rig.spine.rotation.x = 0.96;
-        rig.chest.rotation.x = 0.14;
-        rig.shoulderL.rotation.set(lerp(-1.05, -0.95, p), 0, lerp(0.16, 1.48, p));
-        rig.shoulderR.rotation.set(lerp(-1.05, -0.95, p), 0, lerp(-0.16, -1.48, p));
+        applyLocalEulerDelta(b.spine_01, 0.62, 0, 0);
+        applyLocalEulerDelta(b.spine_02, 0.32, 0, 0);
       }
-      rig.elbowL.rotation.set(-0.25, 0, 0);
-      rig.elbowR.rotation.set(-0.25, 0, 0);
+      updateWorld();
+
+      solveLegs(
+        rig,
+        v3(0.18, 0.06, 0.64),
+        v3(0.18, 0.52, 0.66),
+        v3(-0.18, 0.06, 0.64),
+        v3(-0.18, 0.52, 0.66)
+      );
+
+      const hx = lerp(0.20, 0.64, p);
+      const hy = wrongMode ? lerp(0.72, 1.38, p) : lerp(0.42, 0.94, p);
+      const hz = wrongMode ? 0.42 : lerp(0.68, 0.56, p);
+      solveArms(
+        rig,
+        v3(hx, hy, hz),
+        v3(0.52, 1.12, 0.35),
+        v3(-hx, hy, hz),
+        v3(-0.52, 1.12, 0.35)
+      );
+      attachDumbbellToHand(rig, eq.dbL, 'L', -0.01, 0, Math.PI / 2, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', -0.01, 0, Math.PI / 2, 0);
       return p;
     }
 
     case 'bicep-curl': {
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      rig.hipL.rotation.z = 0.08;
-      rig.hipR.rotation.z = -0.08;
-
+      b.pelvis.position.set(0, 0.86, 0);
       if (wrongMode) {
-        // WRONG: Leaning back swinging torso & flaring elbows far forward
-        rig.spine.rotation.x = lerp(0.14, -0.34, p);
-        rig.shoulderL.rotation.set(lerp(0.15, -0.78, p), 0, 0.16);
-        rig.shoulderR.rotation.set(lerp(0.15, -0.78, p), 0, -0.16);
-      } else {
-        // CORRECT: Rock-solid upright posture, elbows pinned to ribs
-        rig.shoulderL.rotation.set(0.04, 0, 0.08);
-        rig.shoulderR.rotation.set(0.04, 0, -0.08);
+        applyLocalEulerDelta(b.spine_01, lerp(0.10, -0.32, p), 0, 0);
       }
-      rig.elbowL.rotation.set(lerp(-0.14, -2.25, p), 0, 0);
-      rig.elbowR.rotation.set(lerp(-0.14, -2.25, p), 0, 0);
+      updateWorld();
+
+      solveLegs(
+        rig,
+        v3(0.13, 0.06, 0),
+        v3(0.14, 0.46, 0.14),
+        v3(-0.13, 0.06, 0),
+        v3(-0.14, 0.46, 0.14)
+      );
+
+      const hy = lerp(0.84, 1.30, p);
+      const hz = lerp(0.06, wrongMode ? 0.34 : 0.22, p);
+      const elbowZ = wrongMode ? lerp(-0.08, 0.24, p) : -0.12;
+      solveArms(
+        rig,
+        v3(0.23, hy, hz),
+        v3(0.24, 1.04, elbowZ),
+        v3(-0.23, hy, hz),
+        v3(-0.24, 1.04, elbowZ)
+      );
+      attachDumbbellToHand(rig, eq.dbL, 'L', 0, 0, 0, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', 0, 0, 0, 0);
       return p;
     }
 
     case 'hanging-knee': {
-      eq.pullupRack.visible = true;
-      rig.pelvis.position.set(0, 1.05, 0);
-      rig.shoulderL.rotation.set(-3.04, 0, 0.14);
-      rig.shoulderR.rotation.set(-3.04, 0, -0.14);
-      rig.elbowL.rotation.set(-0.08, 0, 0);
-      rig.elbowR.rotation.set(-0.08, 0, 0);
+      curlGripFingers(b, 'L'); curlGripFingers(b, 'R'); eq.pullupRack.visible = true;
+      b.pelvis.position.set(0, 1.14, 0);
+      if (!wrongMode) {
+        applyLocalEulerDelta(b.pelvis, lerp(0, -0.34, p), 0, 0);
+        applyLocalEulerDelta(b.spine_01, lerp(0, 0.24, p), 0, 0);
+      } else {
+        applyLocalEulerDelta(b.pelvis, lerp(0.22, -0.18, p), 0, 0);
+      }
+      updateWorld();
+
+      solveArms(
+        rig,
+        v3(0.26, 2.24, 0),
+        v3(0.32, 1.92, 0.12),
+        v3(-0.26, 2.24, 0),
+        v3(-0.32, 1.92, 0.12)
+      );
 
       if (wrongMode) {
-        // WRONG: Swinging straight legs back & forth from hip flexors, zero pelvic curl
-        rig.pelvis.rotation.x = lerp(0.28, -0.25, p);
-        rig.hipL.rotation.x = lerp(0.25, -0.95, p);
-        rig.hipR.rotation.x = lerp(0.25, -0.95, p);
-        rig.kneeL.rotation.x = 0.25;
-        rig.kneeR.rotation.x = 0.25;
+        // WRONG: Swinging straight legs forward without curling pelvis
+        solveLegs(
+          rig,
+          v3(0.09, lerp(0.36, 0.64, p), lerp(-0.14, 0.52, p)),
+          v3(0.10, 0.72, 0.45),
+          v3(-0.09, lerp(0.36, 0.64, p), lerp(-0.14, 0.52, p)),
+          v3(-0.10, 0.72, 0.45)
+        );
       } else {
-        // CORRECT: Controlled knees raised high + posterior pelvic curl crunching abs!
-        rig.spine.rotation.x = lerp(0, 0.36, p);
-        rig.pelvis.rotation.x = lerp(0, -0.42, p);
-        rig.hipL.rotation.x = lerp(-0.08, -1.78, p);
-        rig.hipR.rotation.x = lerp(-0.08, -1.78, p);
-        rig.kneeL.rotation.x = lerp(0.12, 1.72, p);
-        rig.kneeR.rotation.x = lerp(0.12, 1.72, p);
+        // CORRECT: Knees curled high toward chest with posterior pelvic tilt
+        solveLegs(
+          rig,
+          v3(0.10, lerp(0.38, 0.94, p), lerp(0.02, 0.34, p)),
+          v3(0.12, lerp(0.75, 1.28, p), lerp(0.18, 0.62, p)),
+          v3(-0.10, lerp(0.38, 0.94, p), lerp(0.02, 0.34, p)),
+          v3(-0.12, lerp(0.75, 1.28, p), lerp(0.18, 0.62, p))
+        );
       }
       return p;
     }
 
     case 'goblet-squat': {
-      eq.dbShared.visible = true;
-      eq.dbShared.rotation.z = Math.PI / 2;
-      const squatY = lerp(0.94, 0.52, p);
-      rig.pelvis.position.set(0, squatY, lerp(0, -0.18, p));
+      const squatY = lerp(0.86, 0.48, p);
+      const pelvisZ = lerp(0, -0.22, p);
+      b.pelvis.position.set(0, squatY, pelvisZ);
+      applyLocalEulerDelta(b.spine_01, lerp(0.02, wrongMode ? 0.52 : 0.22, p), 0, 0);
+      updateWorld();
 
-      // Holding single dumbbell vertically right at chest
-      rig.shoulderL.rotation.set(-0.55, 0, -0.14);
-      rig.shoulderR.rotation.set(-0.55, 0, 0.14);
-      rig.elbowL.rotation.set(-1.95, 0, -0.24);
-      rig.elbowR.rotation.set(-1.95, 0, 0.24);
-      eq.dbShared.position.set(0, squatY + 0.36, lerp(0.24, 0.16, p));
+      const kneeSpreadX = wrongMode ? lerp(0.20, 0.08, p) : lerp(0.20, 0.32, p);
+      const heelLiftY = wrongMode ? lerp(0.06, 0.14, p) : 0.06;
+      solveLegs(
+        rig,
+        v3(0.20, heelLiftY, 0.06),
+        v3(kneeSpreadX, lerp(0.46, 0.44, p), 0.45),
+        v3(-0.20, heelLiftY, 0.06),
+        v3(-kneeSpreadX, lerp(0.46, 0.44, p), 0.45)
+      );
 
-      if (wrongMode) {
-        // WRONG: Knees caving inward (valgus) & torso collapsing forward
-        rig.spine.rotation.x = lerp(0.05, 0.62, p);
-        rig.hipL.rotation.set(lerp(0, -1.68, p), 0, lerp(0.14, -0.12, p));
-        rig.hipR.rotation.set(lerp(0, -1.68, p), 0, lerp(-0.14, 0.12, p));
-        rig.kneeL.rotation.x = lerp(0.05, 1.85, p);
-        rig.kneeR.rotation.x = lerp(0.05, 1.85, p);
-        rig.ankleL.rotation.x = lerp(0, 0.35, p); // heels lifting!
-        rig.ankleR.rotation.x = lerp(0, 0.35, p);
-      } else {
-        // CORRECT: Upright chest, knees tracking out cleanly over toes, heels flat
-        rig.spine.rotation.x = lerp(0.04, 0.24, p);
-        rig.hipL.rotation.set(lerp(0, -1.72, p), 0, lerp(0.16, 0.34, p));
-        rig.hipR.rotation.set(lerp(0, -1.72, p), 0, lerp(-0.16, -0.34, p));
-        rig.kneeL.rotation.x = lerp(0.06, 1.88, p);
-        rig.kneeR.rotation.x = lerp(0.06, 1.88, p);
-        rig.ankleL.rotation.x = lerp(0, -0.22, p);
-        rig.ankleR.rotation.x = lerp(0, -0.22, p);
-      }
+      // Holding single vertical dumbbell tight against chest
+      const chestY = squatY + 0.40;
+      const chestZ = pelvisZ + (wrongMode ? 0.34 : 0.24);
+      solveArms(
+        rig,
+        v3(0.09, chestY, chestZ),
+        v3(0.26, chestY - 0.16, chestZ - 0.02),
+        v3(-0.09, chestY, chestZ),
+        v3(-0.26, chestY - 0.16, chestZ - 0.02)
+      );
+      curlGripFingers(b, 'L'); curlGripFingers(b, 'R'); eq.dbShared.visible = true;
+      eq.dbShared.position.set(0, chestY - 0.03, chestZ + 0.04);
+      eq.dbShared.rotation.set(0, 0, Math.PI / 2);
       return p;
     }
 
     case 'rdl': {
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      rig.pelvis.position.set(0, lerp(0.94, 0.84, p), lerp(0, -0.22, p));
-      rig.hipL.rotation.z = 0.06;
-      rig.hipR.rotation.z = -0.06;
-      rig.kneeL.rotation.x = lerp(0.08, 0.28, p);
-      rig.kneeR.rotation.x = lerp(0.08, 0.28, p);
-
+      b.pelvis.position.set(0, lerp(0.86, 0.78, p), lerp(0, -0.26, p));
       if (wrongMode) {
-        // WRONG: Rounded lower back & dumbbells drifting far away from shins!
-        rig.pelvis.rotation.x = lerp(0, 0.65, p);
-        rig.spine.rotation.x = lerp(0, 0.48, p);
-        rig.chest.rotation.x = lerp(0, 0.32, p);
-        rig.shoulderL.rotation.set(lerp(-0.12, -1.62, p), 0, 0.08);
-        rig.shoulderR.rotation.set(lerp(-0.12, -1.62, p), 0, -0.08);
+        applyLocalEulerDelta(b.pelvis, lerp(0, 0.62, p), 0, 0);
+        applyLocalEulerDelta(b.spine_01, lerp(0, 0.42, p), 0, 0);
+        applyLocalEulerDelta(b.spine_02, lerp(0, 0.35, p), 0, 0);
       } else {
-        // CORRECT: Pure hip hinge, flat straight neutral spine, dumbbells vertical hugging shins
-        rig.pelvis.rotation.x = lerp(0, 1.18, p);
-        rig.spine.rotation.x = -0.04;
-        rig.hipL.rotation.x = lerp(-0.04, -1.26, p);
-        rig.hipR.rotation.x = lerp(-0.04, -1.26, p);
-        rig.shoulderL.rotation.set(lerp(-0.06, -1.16, p), 0, 0.05);
-        rig.shoulderR.rotation.set(lerp(-0.06, -1.16, p), 0, -0.05);
+        applyLocalEulerDelta(b.pelvis, lerp(0, 1.15, p), 0, 0);
+        applyLocalEulerDelta(b.spine_01, -0.04, 0, 0);
       }
-      rig.neck.rotation.x = lerp(0, -0.45, p);
+      applyLocalEulerDelta(b.neck, lerp(0, -0.45, p), 0, 0);
+      updateWorld();
+
+      solveLegs(
+        rig,
+        v3(0.13, 0.06, 0.02),
+        v3(0.14, 0.46, 0.16),
+        v3(-0.13, 0.06, 0.02),
+        v3(-0.14, 0.46, 0.16)
+      );
+
+      // Correct: dumbbells hug shins (z ~ 0.12); Wrong: dumbbells drift far forward (z ~ 0.44)!
+      const hy = lerp(0.84, 0.44, p);
+      const hz = lerp(0.12, wrongMode ? 0.44 : 0.14, p);
+      solveArms(
+        rig,
+        v3(0.18, hy, hz),
+        v3(0.24, hy + 0.25, hz - 0.12),
+        v3(-0.18, hy, hz),
+        v3(-0.24, hy + 0.25, hz - 0.12)
+      );
+      attachDumbbellToHand(rig, eq.dbL, 'L', -0.02, 0, 0, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', -0.02, 0, 0, 0);
       return p;
     }
 
@@ -1122,25 +1038,32 @@ export function applyExercisePose(
       eq.flatBench.visible = true;
       eq.flatBench.position.set(0, 0, -0.78);
       eq.flatBench.rotation.y = Math.PI / 2;
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      eq.dbL.rotation.y = Math.PI / 2;
-      eq.dbR.rotation.y = Math.PI / 2;
 
-      const dropY = lerp(0.92, 0.56, p);
-      rig.pelvis.position.set(0, dropY, wrongMode ? -0.05 : 0.16);
-      rig.spine.rotation.x = wrongMode ? lerp(0.1, 0.45, p) : lerp(0.08, 0.18, p);
+      const dropY = lerp(0.86, 0.50, p);
+      const pelvisZ = wrongMode ? -0.05 : 0.16;
+      b.pelvis.position.set(0, dropY, pelvisZ);
+      applyLocalEulerDelta(b.spine_01, wrongMode ? lerp(0.08, 0.42, p) : lerp(0.06, 0.16, p), 0, 0);
+      updateWorld();
 
-      // Front (Left) leg lunging
-      rig.hipL.rotation.x = lerp(-0.28, wrongMode ? -1.48 : -1.52, p);
-      rig.kneeL.rotation.x = lerp(0.24, wrongMode ? 2.08 : 1.56, p);
+      // Left front foot planted on floor; Right rear foot resting on bench behind!
+      const frontZ = wrongMode ? 0.18 : 0.42;
+      solveLegs(
+        rig,
+        v3(0.14, 0.06, frontZ),
+        v3(0.16, 0.46, frontZ + (wrongMode ? 0.36 : 0.12)),
+        v3(-0.14, 0.48, -0.64),
+        v3(-0.14, lerp(0.46, 0.14, p), -0.14)
+      );
 
-      // Rear (Right) foot elevated on bench behind
-      rig.hipR.rotation.x = lerp(0.32, 0.72, p);
-      rig.kneeR.rotation.x = lerp(0.55, 1.48, p);
-
-      rig.shoulderL.rotation.set(0, 0, 0.08);
-      rig.shoulderR.rotation.set(0, 0, -0.08);
+      solveArms(
+        rig,
+        v3(0.26, dropY - 0.04, pelvisZ + 0.04),
+        v3(0.32, dropY + 0.22, pelvisZ - 0.10),
+        v3(-0.26, dropY - 0.04, pelvisZ + 0.04),
+        v3(-0.32, dropY + 0.22, pelvisZ - 0.10)
+      );
+      attachDumbbellToHand(rig, eq.dbL, 'L', -0.02, 0, Math.PI / 2, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', -0.02, 0, Math.PI / 2, 0);
       return p;
     }
 
@@ -1148,112 +1071,151 @@ export function applyExercisePose(
       eq.flatBench.visible = true;
       eq.flatBench.position.set(0, 0, 0.44);
       eq.flatBench.rotation.y = Math.PI / 2;
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      eq.dbL.rotation.y = Math.PI / 2;
-      eq.dbR.rotation.y = Math.PI / 2;
 
-      rig.pelvis.position.set(0, lerp(0.92, 1.36, p), lerp(-0.14, 0.38, p));
-      rig.spine.rotation.x = wrongMode ? lerp(0.45, 0.15, p) : lerp(0.15, 0.02, p);
-      // Working right leg planted on bench driving straight up
-      rig.hipR.rotation.set(lerp(-1.42, -0.04, p), 0, wrongMode ? 0.18 : -0.06);
-      rig.kneeR.rotation.x = lerp(1.52, 0.05, p);
-      // Trailing left leg rising off floor
-      rig.hipL.rotation.x = lerp(0.24, -0.45, p);
-      rig.kneeL.rotation.x = lerp(0.18, 0.85, p);
+      const py = lerp(0.86, 1.30, p);
+      const pz = lerp(-0.12, 0.38, p);
+      b.pelvis.position.set(0, py, pz);
+      applyLocalEulerDelta(b.spine_01, wrongMode ? lerp(0.38, 0.14, p) : lerp(0.14, 0.02, p), 0, 0);
+      updateWorld();
 
-      rig.shoulderL.rotation.set(0, 0, 0.08);
-      rig.shoulderR.rotation.set(0, 0, -0.08);
+      // Right foot planted on bench top (y=0.46, z=0.42); Left foot driving up from floor
+      solveLegs(
+        rig,
+        v3(0.14, lerp(0.06, 0.52, p), lerp(-0.24, 0.34, p)),
+        v3(0.14, lerp(0.45, 0.96, p), lerp(-0.08, 0.56, p)),
+        v3(-0.14, 0.47, 0.42),
+        v3(wrongMode ? -0.02 : -0.16, lerp(0.84, 0.88, p), 0.62)
+      );
+
+      solveArms(
+        rig,
+        v3(0.26, py - 0.04, pz + 0.04),
+        v3(0.30, py + 0.22, pz - 0.10),
+        v3(-0.26, py - 0.04, pz + 0.04),
+        v3(-0.30, py + 0.22, pz - 0.10)
+      );
+      attachDumbbellToHand(rig, eq.dbL, 'L', -0.02, 0, Math.PI / 2, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', -0.02, 0, Math.PI / 2, 0);
       return p;
     }
 
     case 'calf-raise': {
       eq.stepBlock.visible = true;
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      eq.dbL.rotation.y = Math.PI / 2;
-      eq.dbR.rotation.y = Math.PI / 2;
+      const lift = wrongMode ? lerp(0.02, 0.055, p) : lerp(-0.04, 0.12, p);
+      b.pelvis.position.set(0, 0.96 + lift, -0.04);
+      updateWorld();
 
-      const lift = wrongMode ? lerp(0.02, 0.055, p) : lerp(-0.04, 0.115, p);
-      rig.pelvis.position.set(0, 1.04 + lift, -0.04);
-      rig.ankleL.rotation.x = wrongMode ? lerp(0, 0.18, p) : lerp(-0.28, 0.52, p);
-      rig.ankleR.rotation.x = wrongMode ? lerp(0, 0.18, p) : lerp(-0.28, 0.52, p);
-      rig.hipL.rotation.z = 0.05;
-      rig.hipR.rotation.z = -0.05;
-      rig.shoulderL.rotation.set(0, 0, 0.07);
-      rig.shoulderR.rotation.set(0, 0, -0.07);
+      solveLegs(
+        rig,
+        v3(0.11, 0.14 + lift, -0.04),
+        v3(0.12, 0.56 + lift, 0.14),
+        v3(-0.11, 0.14 + lift, -0.04),
+        v3(-0.12, 0.56 + lift, 0.14)
+      );
+      applyLocalEulerDelta(b.footL, wrongMode ? lerp(0, 0.15, p) : lerp(-0.28, 0.48, p), 0, 0);
+      applyLocalEulerDelta(b.footR, wrongMode ? lerp(0, 0.15, p) : lerp(-0.28, 0.48, p), 0, 0);
+
+      solveArms(
+        rig,
+        v3(0.24, 0.94 + lift, -0.02),
+        v3(0.28, 1.20 + lift, -0.10),
+        v3(-0.24, 0.94 + lift, -0.02),
+        v3(-0.28, 1.20 + lift, -0.10)
+      );
+      attachDumbbellToHand(rig, eq.dbL, 'L', -0.02, 0, Math.PI / 2, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', -0.02, 0, Math.PI / 2, 0);
       return p;
     }
 
     case 'running': {
-      const bounce = Math.abs(s) * 0.08;
-      rig.pelvis.position.set(0, 0.90 + bounce, 0);
-      rig.spine.rotation.x = wrongMode ? 0.38 : 0.14; // slouched vs tall athletic lean
-      const stride = wrongMode ? 0.92 : 0.68;
-      rig.hipL.rotation.x = s * stride;
-      rig.kneeL.rotation.x = Math.max(0.12, -c * 1.18 + 0.55);
-      rig.hipR.rotation.x = -s * stride;
-      rig.kneeR.rotation.x = Math.max(0.12, c * 1.18 + 0.55);
-      // Opposite arm swing at 90°
-      rig.shoulderL.rotation.x = -s * 0.72;
-      rig.shoulderR.rotation.x = s * 0.72;
-      rig.elbowL.rotation.x = -1.48;
-      rig.elbowR.rotation.x = -1.48;
+      const bounce = Math.abs(s) * 0.07;
+      b.pelvis.position.set(0, 0.84 + bounce, 0);
+      applyLocalEulerDelta(b.spine_01, wrongMode ? 0.34 : 0.12, 0, 0);
+      updateWorld();
+
+      const stride = wrongMode ? 0.52 : 0.38;
+      solveLegs(
+        rig,
+        v3(0.11, 0.08 + Math.max(0, -c) * 0.24, s * stride),
+        v3(0.12, 0.48, s * stride + 0.35),
+        v3(-0.11, 0.08 + Math.max(0, c) * 0.24, -s * stride),
+        v3(-0.12, 0.48, -s * stride + 0.35)
+      );
+      solveArms(
+        rig,
+        v3(0.22, 1.06 + bounce, -s * 0.26 + 0.14),
+        v3(0.28, 1.02 + bounce, -s * 0.26 - 0.18),
+        v3(-0.22, 1.06 + bounce, s * 0.26 + 0.14),
+        v3(-0.28, 1.02 + bounce, s * 0.26 - 0.18)
+      );
       return 0.45 + 0.55 * Math.abs(s);
     }
 
     case 'russian-twist': {
       eq.mat.visible = true;
-      eq.dbShared.visible = true;
-      rig.pelvis.position.set(0, 0.16, 0);
-      rig.pelvis.rotation.x = -0.78; // V-sit leaning back ~45°
-      rig.hipL.rotation.x = -0.82;
-      rig.hipR.rotation.x = -0.82;
-      rig.kneeL.rotation.x = 1.42;
-      rig.kneeR.rotation.x = 1.42;
-
+      b.pelvis.position.set(0, 0.15, 0);
+      applyLocalEulerDelta(b.pelvis, -0.72, 0, 0);
       const twist = s * 0.85;
       if (wrongMode) {
-        // WRONG: Hunched lower back, torso barely rotating — only arms waving!
-        rig.spine.rotation.x = 0.48;
-        rig.spine.rotation.y = twist * 0.15;
-        rig.shoulderL.rotation.set(-1.12, twist * 0.8, -0.2);
-        rig.shoulderR.rotation.set(-1.12, twist * 0.8, 0.2);
+        applyLocalEulerDelta(b.spine_01, 0.42, twist * 0.12, 0);
+        applyLocalEulerDelta(b.spine_02, 0.32, 0, 0);
       } else {
-        // CORRECT: Flat proud spine, full torso & shoulder rotation
-        rig.spine.rotation.x = 0.06;
-        rig.spine.rotation.y = twist * 0.55;
-        rig.chest.rotation.y = twist * 0.55;
-        rig.shoulderL.rotation.set(-1.05, 0, -0.24);
-        rig.shoulderR.rotation.set(-1.05, 0, 0.24);
+        applyLocalEulerDelta(b.spine_01, 0.05, twist * 0.48, 0);
+        applyLocalEulerDelta(b.spine_02, 0.04, twist * 0.48, 0);
       }
-      rig.elbowL.rotation.set(-1.15, 0, -0.2);
-      rig.elbowR.rotation.set(-1.15, 0, 0.2);
-      eq.dbShared.position.set(Math.sin(twist) * 0.34, 0.46, 0.18);
-      eq.dbShared.rotation.y = twist;
+      updateWorld();
+
+      solveLegs(
+        rig,
+        v3(0.12, 0.14, 0.62),
+        v3(0.16, 0.48, 0.38),
+        v3(-0.12, 0.14, 0.62),
+        v3(-0.16, 0.48, 0.38)
+      );
+
+      const dbX = Math.sin(twist) * 0.34;
+      const dbY = 0.48;
+      const dbZ = 0.22 + Math.cos(twist) * 0.06;
+      solveArms(
+        rig,
+        v3(dbX + 0.06, dbY, dbZ),
+        v3(dbX + 0.24, dbY - 0.12, dbZ - 0.16),
+        v3(dbX - 0.06, dbY, dbZ),
+        v3(dbX - 0.24, dbY - 0.12, dbZ - 0.16)
+      );
+      curlGripFingers(b, 'L'); curlGripFingers(b, 'R'); eq.dbShared.visible = true;
+      eq.dbShared.position.set(dbX, dbY, dbZ + 0.02);
+      eq.dbShared.rotation.set(0, twist, 0);
       return Math.abs(s);
     }
 
     case 'plank': {
       eq.mat.visible = true;
-      // Prone plank facing down, head toward +Z, feet at -Z
       const sag = wrongMode ? -0.18 : 0;
-      rig.pelvis.position.set(0, 0.38 + sag, -0.05);
-      rig.pelvis.rotation.x = Math.PI / 2 + (wrongMode ? -0.32 : 0);
-      rig.spine.rotation.x = wrongMode ? -0.38 : 0.02;
-      rig.neck.rotation.x = -0.18;
+      b.pelvis.position.set(0, 0.38 + sag, -0.10);
+      applyLocalEulerDelta(b.pelvis, Math.PI / 2 + (wrongMode ? -0.26 : 0), 0, 0);
+      if (wrongMode) {
+        applyLocalEulerDelta(b.spine_01, -0.34, 0, 0);
+      }
+      applyLocalEulerDelta(b.neck, -0.25, 0, 0);
+      updateWorld();
 
-      // Forearms planted under shoulders
-      rig.shoulderL.rotation.set(-1.52, 0, 0.06);
-      rig.shoulderR.rotation.set(-1.52, 0, -0.06);
-      rig.elbowL.rotation.set(-1.48, 0, -0.12);
-      rig.elbowR.rotation.set(-1.48, 0, 0.12);
+      // Forearms planted cleanly on mat right beneath shoulders
+      solveArms(
+        rig,
+        v3(0.14, 0.06, 0.66),
+        v3(0.20, 0.06, 0.40),
+        v3(-0.14, 0.06, 0.66),
+        v3(-0.20, 0.06, 0.40)
+      );
 
-      // Legs straight back to toes
-      rig.hipL.rotation.x = wrongMode ? 0.32 : 0.02;
-      rig.hipR.rotation.x = wrongMode ? 0.32 : 0.02;
-      rig.ankleL.rotation.x = -1.25;
-      rig.ankleR.rotation.x = -1.25;
+      solveLegs(
+        rig,
+        v3(0.12, 0.08, -0.84),
+        v3(0.12, wrongMode ? 0.16 : 0.25, -0.46),
+        v3(-0.12, 0.08, -0.84),
+        v3(-0.12, wrongMode ? 0.16 : 0.25, -0.46)
+      );
       return 0.65 + 0.35 * p;
     }
 
@@ -1263,128 +1225,220 @@ export function applyExercisePose(
       eq.flatBench.rotation.y = Math.PI / 2;
 
       const pike = wrongMode ? 0.28 : 0;
-      rig.pelvis.position.set(0, 0.56 + pike, -0.22);
-      rig.pelvis.rotation.x = 1.24 + (wrongMode ? 0.48 : 0);
-      rig.spine.rotation.x = wrongMode ? 0.22 : 0;
+      b.pelvis.position.set(0, 0.60 + pike, -0.16);
+      applyLocalEulerDelta(b.pelvis, 1.24 + (wrongMode ? 0.45 : 0), 0, 0);
+      applyLocalEulerDelta(b.neck, -0.35, 0, 0);
+      updateWorld();
 
-      // Straight arms pushing firmly onto bench edge
-      rig.shoulderL.rotation.set(-1.32, 0, 0.08);
-      rig.shoulderR.rotation.set(-1.32, 0, -0.08);
-      rig.elbowL.rotation.set(-0.08, 0, 0);
-      rig.elbowR.rotation.set(-0.08, 0, 0);
+      // Hands locked straight onto bench pad
+      solveArms(
+        rig,
+        v3(0.22, 0.46, 0.50),
+        v3(0.26, 0.72, 0.36),
+        v3(-0.22, 0.46, 0.50),
+        v3(-0.26, 0.72, 0.36)
+      );
 
-      // Alternating knee drives toward chest
       const driveL = Math.max(0, s);
       const driveR = Math.max(0, -s);
-      rig.hipL.rotation.x = lerp(0.05, -1.68, driveL);
-      rig.kneeL.rotation.x = lerp(0.08, 1.82, driveL);
-      rig.hipR.rotation.x = lerp(0.05, -1.68, driveR);
-      rig.kneeR.rotation.x = lerp(0.08, 1.82, driveR);
+      solveLegs(
+        rig,
+        v3(0.12, lerp(0.08, 0.32, driveL), lerp(-0.82, 0.02, driveL)),
+        v3(0.14, lerp(0.32, 0.56, driveL), lerp(-0.46, 0.32, driveL)),
+        v3(-0.12, lerp(0.08, 0.32, driveR), lerp(-0.82, 0.02, driveR)),
+        v3(-0.14, lerp(0.32, 0.56, driveR), lerp(-0.46, 0.32, driveR))
+      );
       return 0.4 + 0.6 * Math.abs(s);
     }
 
     case 'thruster': {
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      // Seamless 2-stage flow: 0 = deep squat rack -> 0.5 = standing overhead press lockout
       const squat = 1 - Math.min(1, p * 1.7);
       const press = Math.max(0, (p - 0.38) / 0.62);
-      rig.pelvis.position.set(0, lerp(0.94, 0.52, squat), lerp(0, -0.16, squat));
-      rig.hipL.rotation.set(lerp(0, -1.68, squat), 0, lerp(0.10, 0.28, squat));
-      rig.hipR.rotation.set(lerp(0, -1.68, squat), 0, lerp(-0.10, -0.28, squat));
-      rig.kneeL.rotation.x = lerp(0.05, 1.85, squat);
-      rig.kneeR.rotation.x = lerp(0.05, 1.85, squat);
+      const py = lerp(0.86, 0.48, squat);
+      const pz = lerp(0, -0.20, squat);
+      b.pelvis.position.set(0, py, pz);
+      applyLocalEulerDelta(
+        b.spine_01,
+        wrongMode ? lerp(0.22, -0.34, press) : lerp(0.18, 0, press),
+        0,
+        0
+      );
+      updateWorld();
 
-      rig.spine.rotation.x = wrongMode ? lerp(0.25, -0.38, press) : lerp(0.20, 0.0, press);
-      rig.shoulderL.rotation.set(lerp(-0.95, -0.12, press), 0, lerp(0.45, 2.92, press));
-      rig.shoulderR.rotation.set(lerp(-0.95, -0.12, press), 0, lerp(-0.45, -2.92, press));
-      rig.elbowL.rotation.set(lerp(-1.95, -0.14, press), 0, 0);
-      rig.elbowR.rotation.set(lerp(-1.95, -0.14, press), 0, 0);
+      solveLegs(
+        rig,
+        v3(0.18, 0.06, 0.04),
+        v3(0.24, lerp(0.46, 0.44, squat), 0.42),
+        v3(-0.18, 0.06, 0.04),
+        v3(-0.24, lerp(0.46, 0.44, squat), 0.42)
+      );
+
+      const hx = lerp(0.22, 0.16, press);
+      const hy = lerp(py + 0.56, 1.92, press);
+      const hz = lerp(pz + 0.16, 0.02, press);
+      solveArms(
+        rig,
+        v3(hx, hy, hz),
+        v3(0.30, hy - 0.24, hz + 0.18),
+        v3(-hx, hy, hz),
+        v3(-0.30, hy - 0.24, hz + 0.18)
+      );
+      attachDumbbellToHand(rig, eq.dbL, 'L', 0.01, 0, 0.2, 0);
+      attachDumbbellToHand(rig, eq.dbR, 'R', 0.01, 0, -0.2, 0);
       return press > 0.1 ? press : squat;
     }
 
     case 'arm-superset': {
-      eq.dbL.visible = true;
-      eq.dbR.visible = true;
-      eq.dbL.rotation.y = Math.PI / 2;
-      eq.dbR.rotation.y = Math.PI / 2;
-      // First half: Hammer Curl; Second half: Bent-over Tricep Kickback
       if (phase01 < 0.5) {
+        // Phase 1: Hammer Curl
         const t = Math.sin(phase01 * Math.PI * 2);
-        rig.shoulderL.rotation.set(0.04, 0, 0.08);
-        rig.shoulderR.rotation.set(0.04, 0, -0.08);
-        rig.elbowL.rotation.set(lerp(-0.14, -2.18, t), 0, 0);
-        rig.elbowR.rotation.set(lerp(-0.14, -2.18, t), 0, 0);
+        b.pelvis.position.set(0, 0.86, 0);
+        updateWorld();
+        solveLegs(
+          rig,
+          v3(0.13, 0.06, 0),
+          v3(0.14, 0.46, 0.14),
+          v3(-0.13, 0.06, 0),
+          v3(-0.14, 0.46, 0.14)
+        );
+        solveArms(
+          rig,
+          v3(0.23, lerp(0.84, 1.28, t), lerp(0.06, 0.22, t)),
+          v3(0.24, 1.04, -0.12),
+          v3(-0.23, lerp(0.84, 1.28, t), lerp(0.06, 0.22, t)),
+          v3(-0.24, 1.04, -0.12)
+        );
+        attachDumbbellToHand(rig, eq.dbL, 'L', 0, 0, Math.PI / 2, 0);
+        attachDumbbellToHand(rig, eq.dbR, 'R', 0, 0, Math.PI / 2, 0);
         return t;
       } else {
+        // Phase 2: Bent-Over Tricep Kickback
         const t = Math.sin((phase01 - 0.5) * Math.PI * 2);
-        rig.pelvis.position.set(0, 0.88, -0.06);
-        rig.pelvis.rotation.x = 0.88;
-        rig.hipL.rotation.x = -0.88;
-        rig.hipR.rotation.x = -0.88;
-        rig.kneeL.rotation.x = 0.25;
-        rig.kneeR.rotation.x = 0.25;
-        if (wrongMode) {
-          // WRONG: Swinging upper arms up & down instead of locking elbows!
-          rig.shoulderL.rotation.set(lerp(-0.6, 0.85, t), 0, 0.12);
-          rig.shoulderR.rotation.set(lerp(-0.6, 0.85, t), 0, -0.12);
-        } else {
-          // CORRECT: Upper arms locked parallel to torso, pure elbow kickback
-          rig.shoulderL.rotation.set(0.58, 0, 0.08);
-          rig.shoulderR.rotation.set(0.58, 0, -0.08);
-        }
-        rig.elbowL.rotation.set(lerp(-1.58, -0.08, t), 0, 0);
-        rig.elbowR.rotation.set(lerp(-1.58, -0.08, t), 0, 0);
+        b.pelvis.position.set(0, 0.80, -0.14);
+        applyLocalEulerDelta(b.pelvis, 0.96, 0, 0);
+        applyLocalEulerDelta(b.neck, -0.35, 0, 0);
+        updateWorld();
+
+        solveLegs(
+          rig,
+          v3(0.14, 0.06, 0.02),
+          v3(0.15, 0.46, 0.20),
+          v3(-0.14, 0.06, 0.02),
+          v3(-0.15, 0.46, 0.20)
+        );
+
+        const hy = wrongMode ? lerp(0.62, 1.24, t) : lerp(0.76, 1.04, t);
+        const hz = lerp(0.08, -0.38, t);
+        const elbowY = wrongMode ? lerp(0.82, 1.26, t) : 1.06;
+        solveArms(
+          rig,
+          v3(0.24, hy, hz),
+          v3(0.26, elbowY, -0.08),
+          v3(-0.24, hy, hz),
+          v3(-0.26, elbowY, -0.08)
+        );
+        attachDumbbellToHand(rig, eq.dbL, 'L', 0, 0, Math.PI / 2, 0);
+        attachDumbbellToHand(rig, eq.dbR, 'R', 0, 0, Math.PI / 2, 0);
         return t;
       }
     }
 
     case 'walking': {
-      rig.pelvis.position.set(0, 0.94 + Math.abs(s) * 0.025, 0);
-      rig.spine.rotation.x = wrongMode ? 0.34 : 0.04;
-      rig.neck.rotation.x = wrongMode ? 0.42 : 0; // phone-neck slouch in wrong mode!
-      rig.hipL.rotation.x = s * 0.44;
-      rig.kneeL.rotation.x = Math.max(0.06, -c * 0.55 + 0.22);
-      rig.hipR.rotation.x = -s * 0.44;
-      rig.kneeR.rotation.x = Math.max(0.06, c * 0.55 + 0.22);
-      rig.shoulderL.rotation.x = wrongMode ? -0.65 : -s * 0.42;
-      rig.shoulderR.rotation.x = wrongMode ? -0.65 : s * 0.42;
-      rig.elbowL.rotation.x = wrongMode ? -1.45 : -0.35;
-      rig.elbowR.rotation.x = wrongMode ? -1.45 : -0.35;
+      b.pelvis.position.set(0, 0.86 + Math.abs(s) * 0.02, 0);
+      applyLocalEulerDelta(b.spine_01, wrongMode ? 0.26 : 0.03, 0, 0);
+      applyLocalEulerDelta(b.neck, wrongMode ? 0.40 : 0, 0, 0);
+      updateWorld();
+
+      const stride = 0.24;
+      solveLegs(
+        rig,
+        v3(0.11, 0.06 + Math.max(0, -c) * 0.08, s * stride),
+        v3(0.12, 0.46, s * stride + 0.22),
+        v3(-0.11, 0.06 + Math.max(0, c) * 0.08, -s * stride),
+        v3(-0.12, 0.46, -s * stride + 0.22)
+      );
+      if (wrongMode) {
+        // WRONG: Slouched phone-neck walk holding hands up in front
+        solveArms(
+          rig,
+          v3(0.10, 1.05, 0.34),
+          v3(0.26, 0.96, 0.04),
+          v3(-0.10, 1.05, 0.34),
+          v3(-0.26, 0.96, 0.04)
+        );
+      } else {
+        solveArms(
+          rig,
+          v3(0.24, 0.92, -s * 0.22),
+          v3(0.28, 1.12, -s * 0.16 - 0.14),
+          v3(-0.24, 0.92, s * 0.22),
+          v3(-0.28, 1.12, s * 0.16 - 0.14)
+        );
+      }
       return 0.4 + 0.4 * Math.abs(s);
     }
 
     case 'stretching': {
       eq.mat.visible = true;
-      // Smooth standing chest-opener -> hamstring fold mobility flow
-      const fold = p;
-      rig.pelvis.position.set(0, lerp(0.94, 0.88, fold), 0);
-      rig.pelvis.rotation.x = lerp(-0.14, wrongMode ? 1.55 : 1.05, fold);
-      rig.hipL.rotation.x = lerp(0.14, wrongMode ? -1.55 : -1.05, fold);
-      rig.hipR.rotation.x = lerp(0.14, wrongMode ? -1.55 : -1.05, fold);
-      rig.spine.rotation.x = wrongMode ? lerp(0, 0.58, fold) : 0.06;
-      rig.kneeL.rotation.x = 0.14;
-      rig.kneeR.rotation.x = 0.14;
-      rig.shoulderL.rotation.set(lerp(0.35, -1.25, fold), 0, lerp(1.38, 0.15, fold));
-      rig.shoulderR.rotation.set(lerp(0.35, -1.25, fold), 0, lerp(-1.38, -0.15, fold));
-      return 0.45 + 0.45 * fold;
+      b.pelvis.position.set(0, lerp(0.86, 0.80, p), lerp(0, -0.14, p));
+      applyLocalEulerDelta(b.pelvis, lerp(-0.12, wrongMode ? 1.38 : 0.95, p), 0, 0);
+      if (wrongMode) applyLocalEulerDelta(b.spine_02, lerp(0, 0.55, p), 0, 0);
+      updateWorld();
+
+      solveLegs(
+        rig,
+        v3(0.14, 0.06, 0),
+        v3(0.15, 0.46, 0.14),
+        v3(-0.14, 0.06, 0),
+        v3(-0.15, 0.46, 0.14)
+      );
+
+      // Phase 0: Open chest & shoulders wide; Phase 1: Smooth hamstring reach
+      solveArms(
+        rig,
+        v3(lerp(0.58, 0.15, p), lerp(1.38, 0.36, p), lerp(-0.14, 0.20, p)),
+        v3(0.45, 1.15, -0.22),
+        v3(lerp(-0.58, -0.15, p), lerp(1.38, 0.36, p), lerp(-0.14, 0.20, p)),
+        v3(-0.45, 1.15, -0.22)
+      );
+      return 0.45 + 0.45 * p;
     }
 
     case 'dead-hang': {
-      eq.pullupRack.visible = true;
-      // Subtle breathing spinal decompression stretch
+      curlGripFingers(b, 'L'); curlGripFingers(b, 'R'); eq.pullupRack.visible = true;
       const decompress = lerp(0, 0.045, p);
-      rig.pelvis.position.set(0, 0.90 - decompress, 0);
-      rig.shoulderL.rotation.set(-3.04, 0, wrongMode ? 0.42 : 0.22);
-      rig.shoulderR.rotation.set(-3.04, 0, wrongMode ? -0.08 : -0.22);
-      rig.spine.rotation.z = wrongMode ? 0.16 : 0;
-      rig.hipL.rotation.x = -0.04;
-      rig.hipR.rotation.x = -0.04;
-      rig.kneeL.rotation.x = 0.12;
-      rig.kneeR.rotation.x = 0.12;
+      const py = 1.14 - decompress;
+      b.pelvis.position.set(0, py, 0);
+      if (wrongMode) applyLocalEulerDelta(b.spine_01, 0, 0, 0.16);
+      updateWorld();
+
+      solveArms(
+        rig,
+        v3(wrongMode ? 0.42 : 0.28, 2.24, 0),
+        v3(0.32, 1.92, 0.10),
+        v3(wrongMode ? -0.14 : -0.28, 2.24, 0),
+        v3(-0.32, 1.92, 0.10)
+      );
+      solveLegs(
+        rig,
+        v3(0.09, py - 0.78, -0.02),
+        v3(0.10, py - 0.40, 0.14),
+        v3(-0.09, py - 0.78, -0.02),
+        v3(-0.10, py - 0.40, 0.14)
+      );
       return 0.45 + 0.5 * p;
     }
   }
+}
+
+export function updateMuscleHighlights(
+  rig: AnatomyRig,
+  primary: MuscleId[],
+  secondary: MuscleId[],
+  intensity01: number,
+  wrongMode: boolean
+) {
+  rig.materialCtrl.setHeat(primary, secondary, intensity01, wrongMode);
 }
 
 export function getCameraPresetSpherical(
@@ -1393,27 +1447,38 @@ export function getCameraPresetSpherical(
 ): { theta: number; phi: number; radius: number; targetY: number } {
   const isLow = key === 'plank' || key === 'russian-twist';
   const isBench = key === 'bench-press' || key === 'squeeze-press';
-  const isHigh = key === 'pullup-negative' || key === 'chinup-negative' || key === 'hanging-knee' || key === 'dead-hang';
+  const isHigh =
+    key === 'pullup-negative' ||
+    key === 'chinup-negative' ||
+    key === 'hanging-knee' ||
+    key === 'dead-hang';
 
-  const targetY = isLow ? 0.36 : isBench ? 0.62 : isHigh ? 1.24 : 0.92;
-  const baseRadius = isHigh ? 2.85 : isBench ? 2.25 : 2.55;
+  const targetY = isLow ? 0.34 : isBench ? 0.64 : isHigh ? 1.26 : 0.90;
+  const isOverhead = key === 'shoulder-press' || key === 'tricep-ext' || key === 'thruster';
+  const baseRadius = isHigh ? 2.80 : isOverhead ? 2.68 : isBench ? 2.12 : 2.45;
 
   switch (angle) {
     case 'front':
       return { theta: 0, phi: 1.32, radius: baseRadius, targetY };
     case 'side':
-      return { theta: Math.PI / 2, phi: 1.36, radius: baseRadius, targetY };
+      return { theta: Math.PI / 2, phi: 1.34, radius: baseRadius, targetY };
     case 'back':
       return { theta: Math.PI, phi: 1.32, radius: baseRadius, targetY };
     case 'top':
+      // For bench press, match the iconic head-end overhead camera angle (Image 3 / BodyX)!
       return {
-        theta: isBench ? Math.PI : 0.25,
-        phi: isBench ? 0.42 : 0.32,
-        radius: baseRadius * 0.95,
-        targetY,
+        theta: isBench ? Math.PI : 0.2,
+        phi: isBench ? 0.68 : 0.34,
+        radius: isBench ? 1.85 : baseRadius * 0.94,
+        targetY: isBench ? 0.68 : targetY,
       };
     case 'three-quarter':
     default:
-      return { theta: 0.68, phi: 1.24, radius: baseRadius, targetY };
+      return {
+        theta: isBench ? 2.38 : 0.62,
+        phi: isBench ? 1.12 : 1.24,
+        radius: baseRadius,
+        targetY,
+      };
   }
 }

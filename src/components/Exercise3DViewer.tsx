@@ -4,9 +4,10 @@ import { CheckCircle2, Pause, Play, RotateCw, XCircle } from 'lucide-react';
 import { VisualDemoKey } from '../types';
 import { CameraAngleId, EXERCISE_MEDIA } from '../data/exerciseMedia';
 import {
+  AnatomyRig,
   applyExercisePose,
-  buildMannequinRig,
   getCameraPresetSpherical,
+  loadAnatomyRig,
   updateMuscleHighlights,
 } from '../lib/exercise3dRig';
 import { MuscleMapBadge } from './MuscleMapBadge';
@@ -33,6 +34,7 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
   const [autoOrbit, setAutoOrbit] = useState(false);
   const [formMode, setFormMode] = useState<'right' | 'wrong'>('right');
   const [phaseUi, setPhaseUi] = useState(0);
+  const [loadingModel, setLoadingModel] = useState(true);
   const [webglFailed, setWebglFailed] = useState(false);
 
   // Mutable animation/camera refs so Three.js loop stays 60fps without re-mounting
@@ -46,12 +48,12 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
     // Spherical orbit camera (current & target for smooth damping)
     theta: 0.68,
     phi: 1.24,
-    radius: 2.55,
-    targetY: 0.92,
+    radius: 2.45,
+    targetY: 0.9,
     goalTheta: 0.68,
     goalPhi: 1.24,
-    goalRadius: 2.55,
-    goalTargetY: 0.92,
+    goalRadius: 2.45,
+    goalTargetY: 0.9,
     dragging: false,
     lastX: 0,
     lastY: 0,
@@ -104,7 +106,7 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
     }
   };
 
-  // Mount Three.js scene
+  // Mount Three.js scene & load sculpted Z-Anatomy GLB
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -118,22 +120,22 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
     }
 
     const width = container.clientWidth || 340;
-    const height = 270;
+    const height = 285;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.18;
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0c1018);
-    scene.fog = new THREE.Fog(0x0c1018, 4.8, 9.5);
+    scene.fog = new THREE.Fog(0x0c1018, 4.8, 9.8);
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 30);
+    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 30);
 
     // Dark studio gym floor + subtle grid
     const floor = new THREE.Mesh(
@@ -144,16 +146,16 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
     floor.receiveShadow = true;
     scene.add(floor);
 
-    const grid = new THREE.GridHelper(6, 16, 0x243045, 0x182132);
+    const grid = new THREE.GridHelper(6, 16, 0x243045, 0x171f2e);
     grid.position.y = 0.002;
     scene.add(grid);
 
-    // Studio 3-point lighting matching reference aesthetic
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x111827, 0.85);
+    // Studio 3-point sculptural lighting (matching BodyX / UnbuildAthlete dark studio)
+    const hemi = new THREE.HemisphereLight(0xe2ecff, 0x111827, 0.9);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
-    keyLight.position.set(2.4, 4.2, 2.8);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.65);
+    keyLight.position.set(2.2, 4.4, 2.6);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 0.5;
@@ -164,17 +166,34 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
     keyLight.shadow.camera.bottom = -1.5;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.85);
-    rimLight.position.set(-2.6, 2.8, -2.5);
+    const rimLight = new THREE.DirectionalLight(0xa5c8ff, 1.05);
+    rimLight.position.set(-2.5, 2.9, -2.6);
     scene.add(rimLight);
 
-    const fillLight = new THREE.DirectionalLight(0xfde68a, 0.35);
-    fillLight.position.set(-2.0, 1.2, 2.0);
+    const fillLight = new THREE.DirectionalLight(0xffedd5, 0.42);
+    fillLight.position.set(-2.0, 1.4, 2.2);
     scene.add(fillLight);
 
-    // Build sculpted anatomical rig
-    const rig = buildMannequinRig();
-    scene.add(rig.group);
+    let activeRig: AnatomyRig | null = null;
+    let disposed = false;
+
+    setLoadingModel(true);
+    loadAnatomyRig()
+      .then((rig) => {
+        if (disposed) {
+          rig.dispose();
+          return;
+        }
+        activeRig = rig;
+        scene.add(rig.group);
+        setLoadingModel(false);
+      })
+      .catch(() => {
+        if (!disposed) {
+          setLoadingModel(false);
+          setWebglFailed(true);
+        }
+      });
 
     // Pointer / touch orbit handlers
     const canvas = renderer.domElement;
@@ -215,7 +234,7 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      stateRef.current.goalRadius = Math.max(1.6, Math.min(4.0, stateRef.current.goalRadius + e.deltaY * 0.002));
+      stateRef.current.goalRadius = Math.max(1.4, Math.min(4.0, stateRef.current.goalRadius + e.deltaY * 0.002));
     };
 
     canvas.addEventListener('pointerdown', onPointerDown);
@@ -245,7 +264,6 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
 
       const st = stateRef.current;
 
-      // Advance rep phase (~2.8s per rep at 1x, ~5.6s at 0.5x slow-mo)
       if (st.manualPhase !== null) {
         st.phase = st.manualPhase;
       } else if (st.playing) {
@@ -257,7 +275,6 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
         st.goalTheta += dt * 0.55;
       }
 
-      // Smoothly damp camera spherical coordinates
       const damp = 1 - Math.exp(-8 * dt);
       st.theta += (st.goalTheta - st.theta) * damp;
       st.phi += (st.goalPhi - st.phi) * damp;
@@ -271,12 +288,13 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
       );
       camera.lookAt(0, st.targetY, 0);
 
-      const activation = applyExercisePose(rig, visualKey, st.phase, st.wrongMode);
-      updateMuscleHighlights(rig, spec.primaryMuscles, spec.secondaryMuscles, activation, st.wrongMode);
+      if (activeRig) {
+        const activation = applyExercisePose(activeRig, visualKey, st.phase, st.wrongMode);
+        updateMuscleHighlights(activeRig, spec.primaryMuscles, spec.secondaryMuscles, activation, st.wrongMode);
+      }
 
       renderer.render(scene, camera);
 
-      // Throttle React scrubber UI updates to ~15fps to avoid unnecessary renders
       uiSyncAccum += dt;
       if (uiSyncAccum > 0.065) {
         uiSyncAccum = 0;
@@ -287,6 +305,7 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
     rafId = window.requestAnimationFrame(tick);
 
     return () => {
+      disposed = true;
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
       canvas.removeEventListener('pointerdown', onPointerDown);
@@ -294,6 +313,7 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
       canvas.removeEventListener('wheel', onWheel);
+      if (activeRig) activeRig.dispose();
       renderer.dispose();
     };
   }, [visualKey, spec.primaryMuscles, spec.secondaryMuscles]);
@@ -390,15 +410,38 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
             }}
           >
             {formMode === 'wrong'
-              ? '❌ ฟอร์มผิด — กดสลับเทียบท่าถูกด้านล่าง'
+              ? '❌ ฟอร์มผิด — เทียบท่าถูกด้านล่าง'
               : isPeak
                 ? spec.phase2Label
                 : spec.phase1Label}
           </div>
         </div>
 
+        {/* Loading overlay while sculpted Z-Anatomy GLB loads first time */}
+        {loadingModel && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 6,
+              background: 'rgba(12, 16, 24, 0.88)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              color: '#cbd5e1',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+            }}
+          >
+            <span>กำลังโหลดโมเดล 3D อนาโตมี...</span>
+            <span style={{ fontSize: '0.67rem', color: '#64748b' }}>โหลดครั้งแรก ~1.8 MB (เก็บแคชใช้ซ้ำทันที)</span>
+          </div>
+        )}
+
         {/* Three.js Canvas Mount */}
-        <div ref={mountRef} style={{ width: '100%', height: 270 }} />
+        <div ref={mountRef} style={{ width: '100%', height: 285 }} />
       </div>
 
       {/* Camera Angles Bar (Multi-Angle + Auto 360° Orbit) */}
@@ -577,6 +620,10 @@ export const Exercise3DViewer: React.FC<Exercise3DViewerProps> = ({ visualKey })
       >
         <strong>{formMode === 'wrong' ? '❌ ระวังอย่าทำแบบนี้:' : '✅ จุดสังเกตท่าที่ถูก:'}</strong>{' '}
         {formMode === 'wrong' ? spec.wrongCue : spec.rightCue}
+      </div>
+
+      <div style={{ fontSize: '0.64rem', color: '#64748b', textAlign: 'right' }}>
+        3D Anatomy: Heatsy / Z-Anatomy (BodyParts3D, CC BY-SA 4.0)
       </div>
     </div>
   );

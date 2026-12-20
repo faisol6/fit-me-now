@@ -28,6 +28,20 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,woff2,webp}'],
+        globIgnores: ['**/chunk[0-3]-*.js'],
+        runtimeCaching: [
+          {
+            urlPattern: /chunk[0-3]-.*\.js$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'anatomy-3d-models',
+              expiration: {
+                maxEntries: 8,
+                maxAgeSeconds: 60 * 60 * 24 * 60,
+              },
+            },
+          },
+        ],
       },
     }),
   ],
