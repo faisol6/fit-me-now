@@ -1,9 +1,38 @@
 export type Sex = 'male' | 'female';
 export type GoalMode = 'recomp' | 'fatloss' | 'maintain';
-export type EquipmentTag = 'ม้านั่ง' | 'ดัมเบล' | 'บาร์ดึงข้อ' | 'คาร์ดิโอ' | 'บอดี้เวท';
+export type EquipmentTag = 'ม้านั่ง' | 'ดัมเบล' | 'บาร์ดึงข้อ' | 'คาร์ดิโอ' | 'บอดี้เวท' | 'วันพัก';
 export type CardioType = 'running' | 'cycling' | 'walking';
 export type CardioIntensity = 'light' | 'moderate' | 'vigorous';
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+
+export type VisualDemoKey =
+  | 'bench-press'
+  | 'squeeze-press'
+  | 'shoulder-press'
+  | 'lateral-raise'
+  | 'tricep-ext'
+  | 'pullup-negative'
+  | 'chinup-negative'
+  | 'one-arm-row'
+  | 'bent-row'
+  | 'rear-delt-fly'
+  | 'bicep-curl'
+  | 'arm-superset'
+  | 'hanging-knee'
+  | 'goblet-squat'
+  | 'rdl'
+  | 'bulgarian-split'
+  | 'bench-stepup'
+  | 'calf-raise'
+  | 'thruster'
+  | 'russian-twist'
+  | 'plank'
+  | 'bench-climber'
+  | 'cycling'
+  | 'running'
+  | 'walking'
+  | 'stretching'
+  | 'dead-hang';
 
 export interface UserProfile {
   name: string;
@@ -32,13 +61,22 @@ export interface Exercise {
   /** Metabolic Equivalent of Task (used with user weight for calorie burn) */
   met: number;
   tips: string;
+  /** Step-by-step instructions shown in the visual guide modal */
+  steps: string[];
+  /** Breathing & common mistakes to avoid */
+  caution: string;
+  visualKey: VisualDemoKey;
+  /** Curated YouTube search keywords for clear Thai & English video demos */
+  videoQueryTh: string;
+  videoQueryEn: string;
   progressionNote?: string;
   isCardio?: boolean;
+  isOptional?: boolean;
 }
 
 export interface WorkoutDay {
   id: string;
-  dayNumber: number; // 1..5
+  dayNumber: number; // 1..7
   shortLabel: string;
   dayNameTh: string;
   title: string;
@@ -47,6 +85,8 @@ export interface WorkoutDay {
   warmupTip: string;
   cardioStrategy: string;
   accentColor: string;
+  isRestDay?: boolean;
+  restBadgeLabel?: string;
   exercises: Exercise[];
 }
 

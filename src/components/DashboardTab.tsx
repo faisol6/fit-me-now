@@ -322,10 +322,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
         </div>
 
-        {/* 5-day quick switch strip */}
+        {/* 7-day quick switch strip */}
         <div style={{ marginTop: 12 }}>
           <div style={{ fontSize: '0.74rem', color: '#94a3b8', marginBottom: 6 }}>
-            สลับวันโปรแกรม 5 วัน (ม้านั่ง + ดัมเบล 40 กก. + บาร์ดึงข้อ):
+            สลับวันโปรแกรมครบ 7 วัน (เวท 5 วัน + วันพักฟื้น 2 วัน):
           </div>
           <div className="scroll-pills">
             {WORKOUT_DAYS.map((day) => (
@@ -337,7 +337,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 }}
               >
                 <span style={{ fontSize: '0.7rem', opacity: 0.8 }}>{day.dayNameTh}</span>
-                <span>{day.shortLabel}</span>
+                <span>{day.isRestDay ? 'วันพัก' : day.shortLabel}</span>
               </button>
             ))}
           </div>

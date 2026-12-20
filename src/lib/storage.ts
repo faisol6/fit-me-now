@@ -10,9 +10,8 @@ export function getLocalDateKey(date: Date = new Date()): string {
 }
 
 export function getDefaultWorkoutDayForDate(date: Date = new Date()): string {
-  const day = date.getDay(); // 0 Sun, 1 Mon .. 5 Fri, 6 Sat
-  if (day >= 1 && day <= 5) return `day${day}`;
-  return 'day1';
+  const day = date.getDay(); // 0 Sun -> day7, 1 Mon -> day1 .. 6 Sat -> day6
+  return day === 0 ? 'day7' : `day${day}`;
 }
 
 export const DEFAULT_PROFILE: UserProfile = {

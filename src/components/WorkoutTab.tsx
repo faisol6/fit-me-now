@@ -6,9 +6,11 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Coffee,
   Dumbbell,
   Flame,
   Info,
+  PlayCircle,
   Plus,
   RotateCcw,
   Sparkles,
@@ -21,7 +23,9 @@ import {
   estimateExerciseCalories,
   getCardioLabels,
 } from '../lib/nutrition';
-import { CardioIntensity, CardioType, DailyLog, EquipmentTag, UserProfile } from '../types';
+import { CardioIntensity, CardioType, DailyLog, EquipmentTag, Exercise, UserProfile } from '../types';
+import { ExerciseDemoVisual } from './ExerciseDemoVisual';
+import { ExerciseGuideModal } from './ExerciseGuideModal';
 
 interface WorkoutTabProps {
   profile: UserProfile;
@@ -46,6 +50,8 @@ function getEquipmentBadgeClass(tag: EquipmentTag): string {
       return 'badge-purple';
     case 'คาร์ดิโอ':
       return 'badge-rose';
+    case 'วันพัก':
+      return 'badge-amber';
     default:
       return 'badge-slate';
   }
@@ -67,7 +73,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
     WORKOUT_DAYS.find((d) => d.id === log.selectedWorkoutDayId) ?? WORKOUT_DAYS[0];
   const burnStats = calculateWorkoutDayBurn(activeDay, log, profile.weightKg);
 
-  const [expandedTips, setExpandedTips] = useState<Record<string, boolean>>({});
+  const [guideExercise, setGuideExercise] = useState<Exercise | null>(null);
   const [showWarmup, setShowWarmup] = useState(false);
 
   // Cardio Logger state
@@ -84,10 +90,6 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
     profile.weightKg,
   );
 
-  const toggleTip = (id: string) => {
-    setExpandedTips((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
   const handleLogCardio = (e: React.FormEvent) => {
     e.preventDefault();
     if (cardioMinutes <= 0) return;
@@ -97,34 +99,73 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* 5-Day Selector */}
-      <div className="scroll-pills">
-        {WORKOUT_DAYS.map((day) => {
-          const dayStats = calculateWorkoutDayBurn(day, log, profile.weightKg);
-          const isActive = day.id === activeDay.id;
-          return (
-            <button
-              key={day.id}
-              className={`pill-btn ${isActive ? 'active' : ''}`}
-              style={{
-                minWidth: 108,
-                borderColor: isActive ? day.accentColor : undefined,
-              }}
-              onClick={() => onSelectWorkoutDay(day.id)}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, width: '100%', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '0.72rem', color: isActive ? '#e2e8f0' : '#94a3b8' }}>
-                  {day.dayNameTh}
+      {/* Exercise Visual & Video Guide Modal */}
+      {guideExercise && (
+        <ExerciseGuideModal
+          exercise={guideExercise}
+          weightKg={profile.weightKg}
+          onClose={() => setGuideExercise(null)}
+        />
+      )}
+
+      {/* 7-Day Selector (Mon - Sun including Rest Days) */}
+      <div>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 6,
+            fontSize: '0.75rem',
+            color: '#94a3b8',
+          }}
+        >
+          <span>ตารางครบ 7 วัน (เวท 5 วัน + พักฟื้น 2 วัน)</span>
+          <span className="text-emerald">กดภาพท่าเพื่อดูสอน</span>
+        </div>
+
+        <div className="scroll-pills">
+          {WORKOUT_DAYS.map((day) => {
+            const dayStats = calculateWorkoutDayBurn(day, log, profile.weightKg);
+            const isActive = day.id === activeDay.id;
+            return (
+              <button
+                key={day.id}
+                className={`pill-btn ${isActive ? 'active' : ''}`}
+                style={{
+                  minWidth: 96,
+                  borderColor: isActive ? day.accentColor : undefined,
+                  background:
+                    !isActive && day.isRestDay ? 'rgba(20, 30, 48, 0.55)' : undefined,
+                }}
+                onClick={() => onSelectWorkoutDay(day.id)}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    width: '100%',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <span style={{ fontSize: '0.72rem', color: isActive ? '#e2e8f0' : '#94a3b8' }}>
+                    {day.dayNameTh}
+                  </span>
+                  {dayStats.isAllComplete ? (
+                    <CheckCircle2 size={13} className="text-emerald" />
+                  ) : day.isRestDay ? (
+                    <Coffee size={12} className="text-amber" />
+                  ) : null}
+                </div>
+                <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>{day.shortLabel}</span>
+                <span style={{ fontSize: '0.67rem', color: day.isRestDay ? '#fcd34d' : '#94a3b8' }}>
+                  {day.isRestDay ? 'วันพัก (Optional)' : day.focusMuscles.slice(0, 2).join('+')}
                 </span>
-                {dayStats.isAllComplete && <CheckCircle2 size={13} className="text-emerald" />}
-              </div>
-              <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>{day.shortLabel}</span>
-              <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
-                {day.focusMuscles.slice(0, 2).join(' + ')}
-              </span>
-            </button>
-          );
-        })}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Live Day Progress & Calorie Burn Summary */}
@@ -133,21 +174,29 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
         style={{
           borderColor: burnStats.isAllComplete
             ? 'rgba(16, 185, 129, 0.5)'
-            : 'rgba(255, 255, 255, 0.1)',
+            : activeDay.isRestDay
+              ? 'rgba(20, 184, 166, 0.35)'
+              : 'rgba(255, 255, 255, 0.1)',
           background: burnStats.isAllComplete
             ? 'linear-gradient(155deg, rgba(16, 185, 129, 0.18), rgba(16, 24, 40, 0.96))'
-            : undefined,
+            : activeDay.isRestDay
+              ? 'linear-gradient(155deg, rgba(20, 184, 166, 0.12), rgba(16, 24, 40, 0.96))'
+              : undefined,
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span className="badge badge-emerald">{activeDay.shortLabel} · {activeDay.dayNameTh}</span>
-              <span className="badge badge-slate">
-                อุปกรณ์: ม้านั่ง · ดัมเบล 40 กก. · บาร์ดึงข้อ
+              <span className={`badge ${activeDay.isRestDay ? 'badge-amber' : 'badge-emerald'}`}>
+                {activeDay.shortLabel} · {activeDay.dayNameTh}
               </span>
+              {activeDay.isRestDay ? (
+                <span className="badge badge-cyan">{activeDay.restBadgeLabel}</span>
+              ) : (
+                <span className="badge badge-slate">ม้านั่ง · ดัมเบล 40 กก. · บาร์ดึงข้อ</span>
+              )}
             </div>
-            <h2 style={{ margin: '8px 0 3px', fontSize: '1.1rem', fontWeight: 800 }}>
+            <h2 style={{ margin: '8px 0 3px', fontSize: '1.08rem', fontWeight: 800 }}>
               {activeDay.title}
             </h2>
             <p style={{ margin: 0, fontSize: '0.8rem', color: '#94a3b8' }}>{activeDay.subtitle}</p>
@@ -163,15 +212,36 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           )}
         </div>
 
+        {/* Rest Day Optional Notice */}
+        {activeDay.isRestDay && (
+          <div
+            style={{
+              marginTop: 10,
+              padding: '9px 11px',
+              borderRadius: 12,
+              background: 'rgba(245, 158, 11, 0.1)',
+              border: '1px solid rgba(245, 158, 11, 0.25)',
+              fontSize: '0.78rem',
+              color: '#fde68a',
+            }}
+          >
+            💡 <strong>วันนี้เป็นวันพักฟื้น:</strong> กิจกรรมด้านล่างเป็นแบบ <strong>ทำหรือไม่ทำก็ได้</strong> — หากอยากพักเต็มที่ 100% เพื่อสร้างกล้ามเนื้อสามารถข้ามได้เลย หรือถ้ามีแรงค่อยทำเบาๆ เพื่อบวกแคลอรี่เพิ่มครับ
+          </div>
+        )}
+
         {/* Burn Meter Grid */}
-        <div className="grid-3" style={{ marginTop: 14 }}>
+        <div className="grid-3" style={{ marginTop: 12 }}>
           <div className="stat-mini">
             <div className="stat-mini-label">เช็คลิสต์</div>
             <div className="stat-mini-val num text-emerald">
               {burnStats.completedExercises}/{burnStats.totalExercises}
             </div>
             <div style={{ fontSize: '0.68rem', color: '#64748b' }}>
-              {burnStats.isAllComplete ? 'ครบทุกท่าแล้ว!' : `${burnStats.completionPercent}%`}
+              {burnStats.isAllComplete
+                ? 'ครบแล้ว!'
+                : activeDay.isRestDay
+                  ? 'ไม่บังคับ'
+                  : `${burnStats.completionPercent}%`}
             </div>
           </div>
 
@@ -185,7 +255,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
             <div className="stat-mini-label">ถ้าทำครบทั้งวัน</div>
             <div className="stat-mini-val num text-cyan">{burnStats.totalDayExerciseCalories}</div>
             <div style={{ fontSize: '0.68rem', color: '#64748b' }}>
-              kcal (น้ำหนัก {profile.weightKg} กก.)
+              kcal ({profile.weightKg} กก.)
             </div>
           </div>
         </div>
@@ -219,7 +289,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           >
             <Sparkles size={16} />
             <span>
-              ยอดเยี่ยมมาก! คุณทำครบทุกท่าแล้ว เผาผลาญไปทั้งหมด{' '}
+              ยอดเยี่ยมมาก! ทำครบทุกข้อแล้ว เผาผลาญไปทั้งหมด{' '}
               <strong className="num">{burnStats.totalBurnedToday} kcal</strong> อย่าลืมเติมโปรตีนและน้ำเปล่า!
             </span>
           </div>
@@ -261,7 +331,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
             }}
           >
             <div>
-              <strong className="text-amber">วอร์มอัพ:</strong> {activeDay.warmupTip}
+              <strong className="text-amber">วอร์มอัพ/ฟื้นฟู:</strong> {activeDay.warmupTip}
             </div>
             <div>
               <strong className="text-rose">คาร์ดิโอ:</strong> {activeDay.cardioStrategy}
@@ -270,17 +340,17 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
         )}
       </div>
 
-      {/* Exercise Checklist Cards */}
+      {/* Exercise Checklist Cards with Animated Preview & Video Guide Button */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {activeDay.exercises.map((ex, idx) => {
           const progress = log.exercises[ex.id] ?? { completedSets: 0, done: false };
           const exKcal = estimateExerciseCalories(ex, profile.weightKg);
-          const isExpanded = !!expandedTips[ex.id];
           const isDone = progress.done || progress.completedSets >= ex.sets;
 
           return (
             <div key={ex.id} className={`exercise-card ${isDone ? 'done' : ''}`}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 11 }}>
+                {/* Checkbox */}
                 <button
                   className={`check-circle ${isDone ? 'checked' : ''}`}
                   aria-label={`เช็คลิสต์ ${ex.thaiName}`}
@@ -289,31 +359,41 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                   <Check size={17} strokeWidth={3} />
                 </button>
 
+                {/* Main Content */}
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div
                         style={{
                           fontWeight: 700,
-                          fontSize: '0.94rem',
+                          fontSize: '0.92rem',
                           textDecoration: isDone ? 'line-through' : 'none',
                           color: isDone ? '#94a3b8' : '#f8fafc',
                         }}
                       >
                         {idx + 1}. {ex.thaiName}
                       </div>
-                      <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                      <div style={{ fontSize: '0.73rem', color: '#64748b' }}>
                         {ex.name} · {ex.muscleGroup}
                       </div>
                     </div>
 
-                    <span className="badge badge-amber" style={{ flexShrink: 0 }}>
-                      <Flame size={11} /> ~{exKcal} kcal
-                    </span>
+                    {/* Interactive Compact Animated Demo Thumbnail */}
+                    <button
+                      aria-label={`เปิดภาพและวิดีโอสอนท่า ${ex.thaiName}`}
+                      onClick={() => setGuideExercise(ex)}
+                      style={{ padding: 0, borderRadius: 12, flexShrink: 0 }}
+                      title="แตะเพื่อดูภาพเคลื่อนไหวขนาดใหญ่ + วิดีโอสอน"
+                    >
+                      <ExerciseDemoVisual visualKey={ex.visualKey} mode="compact" />
+                    </button>
                   </div>
 
-                  {/* Tags & Sets/Reps info */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 }}>
+                  {/* Badges */}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 7 }}>
+                    <span className="badge badge-amber">
+                      <Flame size={11} /> ~{exKcal} kcal
+                    </span>
                     {ex.equipment.map((eq) => (
                       <span key={eq} className={`badge ${getEquipmentBadgeClass(eq)}`}>
                         {eq}
@@ -322,14 +402,13 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                     <span className="badge badge-slate num">
                       {ex.sets} เซ็ต × {ex.reps}
                     </span>
-                    <span className="badge badge-slate">~{ex.estimatedMinutes} นาที</span>
                   </div>
 
-                  <div style={{ fontSize: '0.76rem', color: '#94a3b8', marginTop: 7 }}>
-                    น้ำหนักแนะนำ: <strong style={{ color: '#e2e8f0' }}>{ex.recommendedWeight}</strong>
+                  <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: 6 }}>
+                    แนะนำ: <strong style={{ color: '#e2e8f0' }}>{ex.recommendedWeight}</strong>
                   </div>
 
-                  {/* Per-set interactive checkboxes */}
+                  {/* Per-set interactive pills */}
                   <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 9 }}>
                     {Array.from({ length: ex.sets }, (_, sIdx) => {
                       const setNum = sIdx + 1;
@@ -344,7 +423,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                           }}
                         >
                           {isSetDone ? '✓ ' : ''}
-                          {ex.isCardio ? 'ทำครบ' : `เซ็ต ${setNum}`}
+                          {ex.isCardio || ex.sets === 1 ? 'ทำครบ' : `เซ็ต ${setNum}`}
                         </button>
                       );
                     })}
@@ -368,7 +447,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                     )}
                   </div>
 
-                  {/* Weight log + Expandable tips */}
+                  {/* Bottom action row: Weight log + Prominent Visual/Video Tutorial button */}
                   <div
                     style={{
                       display: 'flex',
@@ -378,63 +457,39 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                       marginTop: 10,
                     }}
                   >
-                    {!ex.isCardio ? (
+                    {!ex.isCardio && !ex.isOptional ? (
                       <input
                         className="input"
                         style={{
                           padding: '5px 9px',
-                          fontSize: '0.76rem',
-                          maxWidth: 175,
+                          fontSize: '0.75rem',
+                          maxWidth: 155,
                           borderRadius: 9,
                         }}
-                        placeholder="บันทึกน้ำหนักที่ใช้ (กก.)"
+                        placeholder="น้ำหนักที่ใช้ (กก.)"
                         value={progress.weightUsed ?? ''}
                         onChange={(e) => onUpdateWeightUsed(ex.id, e.target.value)}
                       />
                     ) : (
-                      <span style={{ fontSize: '0.74rem', color: '#fda4af' }}>
-                        เบิร์นไขมันโดยตรง
+                      <span style={{ fontSize: '0.73rem', color: ex.isOptional ? '#fcd34d' : '#fda4af' }}>
+                        {ex.isOptional ? 'ทำหรือไม่ทำก็ได้' : 'เบิร์นไขมันโดยตรง'}
                       </span>
                     )}
 
                     <button
+                      className="btn btn-secondary btn-sm"
                       style={{
-                        fontSize: '0.76rem',
-                        color: '#94a3b8',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
+                        borderColor: 'rgba(16, 185, 129, 0.35)',
+                        color: '#6ee7b7',
+                        padding: '6px 10px',
+                        fontSize: '0.75rem',
                       }}
-                      onClick={() => toggleTip(ex.id)}
+                      onClick={() => setGuideExercise(ex)}
                     >
-                      วิธีเล่น
-                      {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      <PlayCircle size={14} />
+                      ดูภาพ & วิดีโอสอน
                     </button>
                   </div>
-
-                  {isExpanded && (
-                    <div
-                      style={{
-                        marginTop: 9,
-                        padding: 10,
-                        borderRadius: 11,
-                        background: 'rgba(9, 13, 22, 0.65)',
-                        border: '1px solid rgba(255,255,255,0.06)',
-                        fontSize: '0.79rem',
-                        color: '#cbd5e1',
-                        lineHeight: 1.55,
-                      }}
-                    >
-                      <div>
-                        <strong className="text-emerald">เทคนิค:</strong> {ex.tips}
-                      </div>
-                      {ex.progressionNote && (
-                        <div style={{ marginTop: 6, color: '#fcd34d' }}>
-                          <strong>การพัฒนาต่อ:</strong> {ex.progressionNote}
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
@@ -577,7 +632,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
         <div className="section-title" style={{ marginBottom: 8 }}>
           <span className="section-title-left">
             <Dumbbell size={16} className="text-purple" />
-            วันเสาร์–อาทิตย์ (วันพักฟื้น)
+            เคล็ดลับวันพักฟื้น (เสาร์–อาทิตย์)
           </span>
         </div>
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.79rem', color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 5 }}>

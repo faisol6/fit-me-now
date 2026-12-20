@@ -324,7 +324,7 @@ export function App() {
           </div>
           <div>
             <div className="brand-title">FitPro TH</div>
-            <div className="brand-sub">5-Day Home Gym & AI Calorie</div>
+            <div className="brand-sub">7-Day Home Gym & AI Calorie</div>
           </div>
         </div>
 
@@ -463,7 +463,7 @@ export function App() {
           onClick={() => setActiveTab('workout')}
         >
           <Dumbbell size={20} />
-          <span>เวท 5 วัน</span>
+          <span>ตาราง 7 วัน</span>
         </button>
 
         <button

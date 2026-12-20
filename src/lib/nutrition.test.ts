@@ -52,4 +52,18 @@ describe('nutrition & workout calculations', () => {
     expect(bike30).toBeGreaterThan(300);
     expect(run30).toBeGreaterThan(bike30);
   });
+
+  it('includes a complete 7-day schedule with optional rest days and teaching guides on every exercise', () => {
+    expect(WORKOUT_DAYS).toHaveLength(7);
+    expect(WORKOUT_DAYS[5].isRestDay).toBe(true);
+    expect(WORKOUT_DAYS[6].isRestDay).toBe(true);
+    for (const day of WORKOUT_DAYS) {
+      for (const ex of day.exercises) {
+        expect(ex.steps.length).toBeGreaterThanOrEqual(2);
+        expect(ex.videoQueryTh.length).toBeGreaterThan(3);
+        expect(ex.videoQueryEn.length).toBeGreaterThan(3);
+        expect(ex.caution.length).toBeGreaterThan(3);
+      }
+    }
+  });
 });
